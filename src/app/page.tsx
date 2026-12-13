@@ -1,39 +1,59 @@
 import Link from "next/link";
-import { ArrowRight, ArrowUpRight, LockKeyhole, MessageCircle, ShieldCheck, Sparkles, Video } from "lucide-react";
-import { Brand } from "@/components/brand";
-import { OnlineUsersCounter } from "@/components/online-users";
+import { ArrowRight, LockKeyhole, MessageCircle, ShieldCheck, UserRound, Video } from "lucide-react";
+import { SiteFooter, SiteHeader } from "@/components/site-chrome";
 
 export default function HomePage() {
-  return <main className="site-shell">
-    <header className="container topbar">
-      <Link href="/" aria-label="Open Chat home"><Brand /></Link>
-      <nav className="nav-links" aria-label="Main navigation"><a href="#how-it-works">How it works</a><a href="#safety">Your safety</a><OnlineUsersCounter /><Link className="button button-primary" href="/chat?mode=text">Start text chat <ArrowRight size={15} /></Link></nav>
-    </header>
-    <section className="container hero">
-      <div>
-        <div className="eyebrow"><span className="eyebrow-dot" /> A little more human, one chat at a time</div>
-        <h1>Meet Someone<br />New. <span>Anywhere.</span></h1>
-        <p className="hero-copy">Meet someone new by text or video. Choose how you want to connect, and we’ll find another person looking for the same kind of conversation.</p>
-        <div className="hero-actions hero-mode-actions"><Link className="button button-primary" href="/chat?mode=text"><MessageCircle size={16} /> Start text chat</Link><Link className="button button-secondary" href="/chat?mode=video"><Video size={16} /> Start video chat</Link></div><span className="privacy-note hero-privacy"><LockKeyhole size={14} /> No profile. No pressure.</span>
+  return <main className="site-shell home-shell">
+    <SiteHeader homePage />
+
+    <section className="container home-hero">
+      <div className="home-hero-copy">
+        <p className="hero-kicker"><i /> One-to-one conversations</p>
+        <h1>Meet someone new.<br /><span>Start with hello.</span></h1>
+        <p className="hero-description">Choose text or video and we’ll find someone who chose the same. No profile to build. Just a conversation, one person at a time.</p>
+        <div className="hero-actions">
+          <Link className="button button-primary" href="/chat?mode=text"><MessageCircle size={17} /> Start text chat <ArrowRight size={15} /></Link>
+          <Link className="button button-secondary" href="/chat?mode=video"><Video size={17} /> Start video chat</Link>
+        </div>
+        <div className="hero-assurances" aria-label="Open Chat details"><span><LockKeyhole size={14} /> No profile</span><span><ShieldCheck size={14} /> Your choice to stay or leave</span></div>
       </div>
-      <div className="hero-visual" aria-label="Illustration of a friendly chat">
-        <div className="visual-glow" /><div className="float-note float-top"><Sparkles size={15} /> A new perspective, one hello away</div>
-        <div className="chat-preview">
-          <div className="preview-head"><div className="preview-person"><span className="avatar">S</span><span><span className="person-name">Someone new</span><span className="person-status"><i /> Here with you</span></span></div><span className="preview-menu"><MessageCircle size={15} /></span></div>
-          <div className="preview-messages"><span className="preview-time">JUST NOW</span><div className="bubble bubble-stranger">Hey! What’s a small thing that made you smile today?</div><div className="bubble bubble-you">I found a tiny bookstore I’d never noticed before.</div><div className="bubble bubble-stranger">That sounds like a pretty good discovery.</div></div>
-          <div className="preview-compose"><span>Write a message...</span><span className="preview-send"><ArrowRight size={14} /></span></div>
-        </div><div className="float-note float-bottom"><ShieldCheck size={16} /> You’re always in control</div>
+
+      <div className="hero-product-wrap">
+        <div className="hero-product" aria-label="Preview of an Open Chat conversation">
+          <div className="product-window-head"><span className="window-dots" aria-hidden="true"><i /><i /><i /></span><span className="product-window-label">OPEN CHAT <i /> PREVIEW</span><span className="product-window-mode">TEXT</span></div>
+          <div className="product-conversation-head"><span className="product-avatar"><UserRound size={19} /></span><span><strong>Someone new</strong><small>One-to-one conversation</small></span><span className="product-online"><i /> Connected</span></div>
+          <div className="product-conversation">
+            <span className="product-time">A SAMPLE CONVERSATION</span>
+            <div className="product-bubble stranger-bubble">What’s something you’ve been curious about lately?</div>
+            <div className="product-bubble your-bubble">How everyday things are made. I went down a rabbit hole about paper yesterday.</div>
+            <div className="product-bubble stranger-bubble">That’s a good rabbit hole to fall into.</div>
+          </div>
+          <div className="product-composer"><span>Write a message…</span><span className="product-send"><ArrowRight size={15} /></span></div>
+          <div className="product-footnote"><LockKeyhole size={13} /> Messages disappear when the chat ends</div>
+        </div>
+        <div className="hero-product-caption"><span>TEXT OR VIDEO</span><span>YOU DECIDE HOW TO CONNECT</span></div>
       </div>
     </section>
-    <section className="container section" id="how-it-works">
-      <div className="section-heading"><div className="eyebrow">Easy as hello</div><h2>A conversation, without the ceremony.</h2><p>No profile to perfect and no one to impress. Just a simple way to meet someone new.</p></div>
-      <div className="steps">
-        <article className="step-card"><span className="step-number">01 / CHOOSE</span><h3>Pick text or video</h3><p>Choose a chat style and we’ll match you with someone who chose the same one.</p></article>
-        <article className="step-card"><span className="step-number">02 / SAY HELLO</span><h3>Talk one-to-one</h3><p>Send messages in either mode. In video chat, your camera connects automatically after a match and browser permission.</p></article>
-        <article className="step-card"><span className="step-number">03 / YOUR CALL</span><h3>Stay or move on</h3><p>Skip to another person or end the conversation whenever you like.</p></article>
+
+    <section className="container how-section" id="how-it-works">
+      <div className="section-heading">
+        <p className="section-kicker">HOW IT WORKS</p>
+        <h2>Simple by design.</h2>
+        <p>Both people choose the same format. Then you can talk, skip, or leave whenever you want.</p>
+      </div>
+      <div className="steps-grid">
+        <article className="step-card"><span className="step-index">01</span><span className="step-icon"><MessageCircle size={19} /></span><h3>Choose text or video</h3><p>Start with the kind of conversation that feels right to you.</p></article>
+        <article className="step-card"><span className="step-index">02</span><span className="step-icon"><UserRound size={19} /></span><h3>Meet one person</h3><p>We match you with someone searching in the same format.</p></article>
+        <article className="step-card"><span className="step-index">03</span><span className="step-icon"><ArrowRight size={19} /></span><h3>Stay or move on</h3><p>Keep chatting, skip to someone new, or end the conversation.</p></article>
       </div>
     </section>
-    <section className="container safety-band" id="safety"><div className="safety-copy"><span className="safety-icon"><ShieldCheck size={21} /></span><span><strong>Good conversations need good boundaries.</strong><span>Leave, report, or block someone at any time. Be kind and keep personal details private.</span></span></div><Link className="safety-link" href="/guidelines">Community guidelines <ArrowUpRight size={14} /></Link></section>
-    <footer className="container footer"><Link href="/" aria-label="Open Chat home"><Brand /></Link><span>Make room for a new hello.</span><nav className="footer-links" aria-label="Legal and developer links"><Link href="/terms">Terms</Link><Link href="/privacy">Privacy</Link><Link href="/guidelines">Community Guidelines</Link><Link href="/developer">Developer</Link></nav></footer>
+
+    <section className="container safety-panel" id="safety">
+      <span className="safety-panel-icon"><ShieldCheck size={22} /></span>
+      <div className="safety-panel-copy"><p className="section-kicker">YOUR SPACE, YOUR CALL</p><h2>Good boundaries belong in every conversation.</h2><p>Skip, end, report, or block at any time. Keep personal details private and treat the person on the other side with care.</p></div>
+      <Link className="safety-panel-link" href="/guidelines">Read the community guidelines <ArrowRight size={15} /></Link>
+    </section>
+
+    <SiteFooter />
   </main>;
 }
