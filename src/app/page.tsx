@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowRight, LockKeyhole, MessageCircle, ShieldCheck, UserRound, Video } from "lucide-react";
+import { ArrowRight, MessageCircle, ShieldCheck, UserRound, Video } from "lucide-react";
 import { SiteFooter, SiteHeader } from "@/components/site-chrome";
 
 export default function HomePage() {
@@ -8,30 +8,23 @@ export default function HomePage() {
 
     <section className="container home-hero">
       <div className="home-hero-copy">
-        <p className="hero-kicker"><i /> One-to-one conversations</p>
         <h1>Meet someone new.<br /><span>Start with hello.</span></h1>
-        <p className="hero-description">Choose text or video and we’ll find someone who chose the same. No profile to build. Just a conversation, one person at a time.</p>
+        <p className="hero-description">Choose text or video, and meet one person at a time.</p>
         <div className="hero-actions">
           <Link className="button button-primary" href="/chat?mode=text"><MessageCircle size={17} /> Start text chat <ArrowRight size={15} /></Link>
           <Link className="button button-secondary" href="/chat?mode=video"><Video size={17} /> Start video chat</Link>
         </div>
-        <div className="hero-assurances" aria-label="Open Chat details"><span><LockKeyhole size={14} /> No profile</span><span><ShieldCheck size={14} /> Your choice to stay or leave</span></div>
       </div>
 
       <div className="hero-product-wrap">
-        <div className="hero-product" aria-label="Preview of an Open Chat conversation">
-          <div className="product-window-head"><span className="window-dots" aria-hidden="true"><i /><i /><i /></span><span className="product-window-label">OPEN CHAT <i /> PREVIEW</span><span className="product-window-mode">TEXT</span></div>
-          <div className="product-conversation-head"><span className="product-avatar"><UserRound size={19} /></span><span><strong>Someone new</strong><small>One-to-one conversation</small></span><span className="product-online"><i /> Connected</span></div>
+        <div className="hero-product" aria-label="Illustration of a sample Open Chat conversation">
+          <div className="product-conversation-head"><span className="product-avatar"><UserRound size={19} /></span><strong>Someone new</strong><span className="product-online" role="img" aria-label="Online" /></div>
           <div className="product-conversation">
-            <span className="product-time">A SAMPLE CONVERSATION</span>
-            <div className="product-bubble stranger-bubble">What’s something you’ve been curious about lately?</div>
-            <div className="product-bubble your-bubble">How everyday things are made. I went down a rabbit hole about paper yesterday.</div>
-            <div className="product-bubble stranger-bubble">That’s a good rabbit hole to fall into.</div>
+            <div className="product-bubble stranger-bubble">Hey, what do you like talking about?</div>
+            <div className="product-bubble your-bubble">Anything I can learn something new from.</div>
           </div>
           <div className="product-composer"><span>Write a message…</span><span className="product-send"><ArrowRight size={15} /></span></div>
-          <div className="product-footnote"><LockKeyhole size={13} /> Messages disappear when the chat ends</div>
         </div>
-        <div className="hero-product-caption"><span>TEXT OR VIDEO</span><span>YOU DECIDE HOW TO CONNECT</span></div>
       </div>
     </section>
 
