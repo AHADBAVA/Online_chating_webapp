@@ -57,7 +57,8 @@ export function ChatApp() {
   const [partnerTyping, setPartnerTyping] = useState(false);
   const supabaseRef = useRef<BrowserSupabaseClient | null>(null);
   const channelRef = useRef<RealtimeChannel | null>(null);
-  const tailRef = useRef<HTMLDivElement | null>(null);
+  const messagesContainerRef = useRef<HTMLDivElement | null>(null);
+  const shouldAutoScrollRef = useRef(true);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const busyRef = useRef(false);
   const openingConversationRef = useRef<string | null>(null);
@@ -96,6 +97,7 @@ export function ChatApp() {
     if (cancelSearchRef.current) return;
     if (openingConversationRef.current === id) return;
     openingConversationRef.current = id;
+    shouldAutoScrollRef.current = true;
     setConnection("connecting");
     await disconnectChannel();
     let payload: ConversationSnapshot;
@@ -146,6 +148,7 @@ export function ChatApp() {
 
   const beginSearching = useCallback(() => {
     cancelSearchRef.current = false;
+    shouldAutoScrollRef.current = true;
     setError("");
     setConversation(null);
     setMessages([]);
@@ -315,8 +318,14 @@ export function ChatApp() {
   }, [session, phase, conversation?.id, authenticatedFetch]);
 
   const newestMessageId = messages.at(-1)?.id;
-  useEffect(() => { tailRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [newestMessageId]);
-  useEffect(() => { if (partnerTyping) tailRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [partnerTyping]);
+  useEffect(() => {
+    const container = messagesContainerRef.current;
+    if (container && shouldAutoScrollRef.current) container.scrollTo({ top: container.scrollHeight, behavior: "smooth" });
+  }, [newestMessageId]);
+  useEffect(() => {
+    const container = messagesContainerRef.current;
+    if (partnerTyping && container && shouldAutoScrollRef.current) container.scrollTo({ top: container.scrollHeight, behavior: "smooth" });
+  }, [partnerTyping]);
   useEffect(() => {
     if (!toast) return;
     const timer = window.setTimeout(() => setToast(""), 2600);
@@ -368,6 +377,7 @@ export function ChatApp() {
     sendTimesRef.current.push(now);
     setBusy(true); setError(""); const nonce = newNonce();
     const optimistic: ChatMessage = { id: `local-${nonce}`, conversation_id: conversation.id, sender_index: conversation.participantIndex, content, created_at: new Date().toISOString(), client_nonce: nonce };
+    shouldAutoScrollRef.current = true;
     setMessages((current) => [...current, optimistic]); setDraft("");
     if (composerRef.current) composerRef.current.style.height = "auto";
     try {
@@ -433,10 +443,12 @@ export function ChatApp() {
             <div className="stranger-label"><span className="stranger-avatar"><UserRound size={19} /></span><span><strong>Someone new</strong><span className="status-line"><i className={`status-light ${partnerOnline ? "" : "offline"}`} />{partnerOnline ? connection === "connected" ? "Connected" : "Reconnecting…" : "Person disconnected"}</span></span></div>
             <div className="chat-actions"><button className="icon-button" type="button" aria-label="Report this person" title="Report" onClick={() => setModal("report")}><Flag size={15} /></button><button className="icon-button danger" type="button" aria-label="Block this person" title="Block" onClick={() => setModal("block")}><Ban size={15} /></button><button className="button button-secondary" type="button" disabled={busy} onClick={() => void endConversation(true)}><ArrowRight size={14} /> Next</button><button className="icon-button" type="button" aria-label="End conversation" title="End conversation" onClick={() => setModal("end")}><X size={16} /></button></div>
           </div>
-          <div className="chat-messages" aria-live="polite"><span className="chat-start-note">Messages are not saved and disappear when this chat ends.</span>
+          <div className="chat-messages" ref={messagesContainerRef} onScroll={(event) => {
+            const element = event.currentTarget;
+            shouldAutoScrollRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 90;
+          }} aria-live="polite"><span className="chat-start-note">Messages are not saved and disappear when this chat ends.</span>
             {messages.map((message) => <div className={`message-row ${message.sender_index === conversation.participantIndex ? "own" : "other"}`} key={message.id}><span className="message-bubble">{message.content}</span><time className="message-time" dateTime={message.created_at}>{new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(new Date(message.created_at))}</time></div>)}
             {partnerTyping && <div className="typing-indicator" role="status" aria-label="Someone is typing"><span className="typing-dots" aria-hidden="true"><i /><i /><i /></span><span>Someone is typing</span></div>}
-            <div ref={tailRef} />
           </div>
           <div className="composer-wrap"><form className="composer" onSubmit={(event) => void sendMessage(event)}><textarea ref={composerRef} value={draft} maxLength={MAX_MESSAGE_LENGTH} rows={1} placeholder="Write a message…" aria-label="Write a message" onChange={onDraftChange} onKeyDown={onComposerKeyDown} /><button className="send-button" type="submit" aria-label="Send message" disabled={busy || !draft.trim() || connection !== "connected" || !partnerOnline}><Send size={16} /></button></form><div className="composer-hint"><span>Enter to send · Shift + Enter for a new line</span><span>{draft.length}/{MAX_MESSAGE_LENGTH}</span></div></div>
         </> : <div className="empty-state">
