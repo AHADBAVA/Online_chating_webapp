@@ -1,0 +1,13 @@
+node_modules/
+.next/
+out/
+build/
+.vercel/
+*.tsbuildinfo
+browser-profile/
+edge-profile/
+qa-*.png
+.env
+.env.*
+!.env.example
+npm-debug.log*

@@ -1,0 +1,77 @@
+# Open Chat
+
+A single Next.js App Router project for one-to-one random text chat. Supabase provides anonymous guest identity, PostgreSQL matchmaking and safety metadata, and ephemeral Realtime message delivery. Vercel hosts the Next.js app.
+
+## Run locally without Supabase
+
+Requirements: Node.js 20.19+ or 22.13+.
+
+```powershell
+npm install
+npm run dev
+```
+
+Open http://localhost:3000, choose **Start chatting**, then open `/chat` in a second independent browser profile to try matchmaking and messaging. When no Supabase variables are set, development uses an in-memory guest backend and live event stream. Message text exists in the browser tabs and is relayed while delivered; it is not retained by the app. Session and matchmaking state clear when the dev server restarts. This mode is enabled only by `npm run dev` and is not for public deployments.
+
+## Supabase setup
+
+Requirements: Node.js 20.19+ or 22.13+ and a Supabase project with Anonymous Sign-Ins enabled.
+
+1. Create a Supabase project and enable **Authentication → Sign In / Providers → Anonymous Sign-Ins**.
+2. Copy `.env.example` to `.env.local` and fill in the project URL and the publishable key (or legacy anon key). These are public client credentials; never add a service-role key to this app.
+3. Apply the database migration with the Supabase CLI:
+
+   ```powershell
+   npx supabase login
+   npx supabase link --project-ref YOUR_PROJECT_REF
+   npx supabase db push
+   ```
+
+   Alternatively, apply both files in `supabase/migrations/` in timestamp order through the SQL Editor. The second migration removes the old persisted message table and enables private, non-persistent Broadcast delivery.
+4. Install and start the app:
+
+   ```powershell
+   npm install
+   npm run dev
+   ```
+
+Open http://localhost:3000. A second independent browser profile can act as another guest for manual matchmaking and chat verification.
+
+## Configuration
+
+| Variable | Required | Description |
+| --- | --- | --- |
+| `NEXT_PUBLIC_SUPABASE_URL` | Yes | Supabase project URL |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Yes | Supabase publishable key; `NEXT_PUBLIC_SUPABASE_ANON_KEY` is also accepted for older projects |
+
+Set these variables in Vercel Project Settings for Preview and Production. Apply the migration before deploying the app.
+
+## Deployment
+
+1. Push this repository to GitHub.
+2. Import the repository in Vercel and keep the detected Next.js build settings (`npm run build`).
+3. Set the Supabase URL and publishable key in Vercel environment variables.
+4. Apply database migrations with `npx supabase db push` from a trusted developer machine or CI job with Supabase CLI access.
+5. Deploy. Confirm that anonymous sign-in is enabled and test two independent guest sessions in the deployed app.
+
+The service-role key is not needed. Do not add it to a `NEXT_PUBLIC_` variable or to this project.
+
+## Architecture and safeguards
+
+- Match selection runs in `matchmaking_step()` under a PostgreSQL transaction advisory lock. A database constraint allows one active conversation per guest. Queue entries expire after 75 seconds without a poll.
+- The single matchmaking lock favors correctness at the initial scale. Before supporting high queue volume, load-test and shard the queue/locking strategy so matching traffic does not serialize behind one lock.
+- Conversation reads require participant membership. Database mutations run through narrowly scoped authenticated RPCs; tables do not grant direct client write access.
+- Private Supabase Realtime Broadcast channels deliver messages to the active participants. Broadcast persistence is not authorized. Local development uses an in-memory server event stream.
+- Message bodies are limited to 1,000 characters and the app limits normal clients to eight sends per ten seconds. Only active browser tabs hold the transcript; refresh or ending the chat clears it. Message contents are not written to PostgreSQL.
+- A 20-second heartbeat detects stale participants after 90 seconds. Blocks exclude the pair from future matchmaking. Reports are stored with a reason and conversation reference.
+- Message text is not end-to-end encrypted. Reports retain a selected reason and conversation reference but no transcript, so moderators cannot review message contents. This initial release has no self-service report deletion, account recovery, or moderation dashboard. Set metadata retention and moderation processes before a public launch.
+
+## Local quality checks
+
+```powershell
+npm run typecheck
+npm run lint
+npm run build
+```
+
+The in-memory local mode supports two-profile matchmaking, ephemeral messaging, presence, reporting, and blocking. It does not verify Supabase Realtime authorization or database policies; those paths need a configured Supabase project and independent browser sessions.

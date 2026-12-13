@@ -1,0 +1,13 @@
+import Link from "next/link";
+import { Brand } from "@/components/brand";
+
+export default function PrivacyPage() {
+  return <main className="site-shell"><header className="container topbar"><Link href="/"><Brand /></Link><Link className="button button-secondary" href="/">Back to Open Chat</Link></header><article className="container legal-main legal-content">
+    <h1>Privacy</h1><p className="updated">What this release stores to provide chat and safety features.</p>
+    <h2>Guest sessions</h2><p>In configured deployments, starting a chat creates an anonymous Supabase Auth session. Local development uses an in-memory guest session. The app does not ask for a name, email address, or phone number. A session identifier is used internally for matchmaking and is not shown to the person you meet.</p>
+    <h2>Messages and reports</h2><p>Chat text is held in each open browser tab while a conversation is active and relayed live to the matched person. Open Chat does not save message bodies in its database. Messages clear when you end or leave the chat, or refresh the page. Reports retain the selected reason and conversation and guest identifiers, not a message transcript. Blocking retains the identifiers needed to prevent another match.</p>
+    <h2>Realtime and service providers</h2><p>Configured deployments use Supabase for anonymous authentication, matchmaking metadata, and transient realtime message delivery. Local development uses an in-memory relay. The configured hosting provider processes requests needed to operate the app. Message text is transmitted through the active relay while delivered but is not intentionally written to the app database. Review provider privacy terms before launch.</p>
+    <h2>Security and limits</h2><p>Database access is restricted by authentication and row-level security. Chat text is not end-to-end encrypted and is visible to the matched person and processed by the relay while being delivered. Do not share identifying or sensitive details.</p>
+    <h2>Retention</h2><p>Open Chat clears the in-tab chat transcript when you end or leave the chat, close the tab, or refresh the page. Message bodies are not saved in the app database. Guest session, conversation, block, and report metadata remain subject to retention rules of the configured providers. Closing a browser stops its live connection; a stale conversation is marked ended after its participant heartbeat expires.</p>
+  </article><footer className="container footer"><Link href="/"><Brand /></Link><nav className="footer-links"><Link href="/terms">Terms</Link><Link href="/privacy">Privacy</Link><Link href="/guidelines">Community Guidelines</Link></nav></footer></main>;
+}

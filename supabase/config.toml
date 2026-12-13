@@ -1,0 +1,5 @@
+project_id = "open-chat"
+
+[db.migrations]
+enabled = true
+schema_paths = ["./migrations/*.sql"]
