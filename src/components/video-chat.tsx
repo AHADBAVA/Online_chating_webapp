@@ -51,6 +51,13 @@ function mediaAccessError(reason: unknown) {
   return reason instanceof Error ? reason.message : "Could not access the camera and microphone.";
 }
 
+function videoConnectionError(turnAvailable: boolean | null) {
+  if (turnAvailable === false) {
+    return "You found a match, but this network needs a TURN relay. Set TURN_URLS and TURN_SHARED_SECRET in Vercel, then redeploy. Trying Wi-Fi may work meanwhile.";
+  }
+  return "You found a match, but video could not connect. Try switching between Wi-Fi and mobile data. If it keeps failing, check the TURN relay settings.";
+}
+
 export const VideoChat = forwardRef<VideoChatHandle, VideoChatProps>(function VideoChat({
   conversationId, participantIndex, connected, partnerOnline, getIceServers, sendSignal
 }, ref) {
@@ -67,6 +74,8 @@ export const VideoChat = forwardRef<VideoChatHandle, VideoChatProps>(function Vi
   const remoteReadyRef = useRef(false);
   const localReadyRef = useRef(false);
   const offerCreatedRef = useRef(false);
+  const connectionTimeoutRef = useRef<number | null>(null);
+  const turnAvailableRef = useRef<boolean | null>(null);
   const peerRef = useRef<RTCPeerConnection | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const remoteStreamRef = useRef<MediaStream | null>(null);
@@ -81,7 +90,15 @@ export const VideoChat = forwardRef<VideoChatHandle, VideoChatProps>(function Vi
     setMessage(nextMessage);
   }, []);
 
+  const clearConnectionTimeout = useCallback(() => {
+    if (connectionTimeoutRef.current !== null) {
+      window.clearTimeout(connectionTimeoutRef.current);
+      connectionTimeoutRef.current = null;
+    }
+  }, []);
+
   const releaseMedia = useCallback((nextStatus: VideoStatus = "idle", nextMessage = "") => {
+    clearConnectionTimeout();
     const peer = peerRef.current;
     peerRef.current = null;
     if (peer) {
@@ -104,13 +121,27 @@ export const VideoChat = forwardRef<VideoChatHandle, VideoChatProps>(function Vi
     setCameraEnabled(true);
     setPlaybackBlocked(false);
     setCallStatus(nextStatus, nextMessage);
-  }, [setCallStatus]);
+  }, [clearConnectionTimeout, setCallStatus]);
 
   const send = useCallback(async (signal: VideoSignal) => {
     const callId = callIdRef.current;
     if (!callId) throw new Error("This video session has ended.");
     await sendSignal(callId, signal);
   }, [sendSignal]);
+
+  const scheduleConnectionTimeout = useCallback(() => {
+    if (connectionTimeoutRef.current !== null || !peerRef.current) return;
+    const peer = peerRef.current;
+    connectionTimeoutRef.current = window.setTimeout(() => {
+      connectionTimeoutRef.current = null;
+      if (peerRef.current !== peer) return;
+      if (peer.connectionState === "connected" || peer.iceConnectionState === "connected" || peer.iceConnectionState === "completed") {
+        setCallStatus("connected", "You’re live. This video chat is not recorded.");
+        return;
+      }
+      releaseMedia("error", videoConnectionError(turnAvailableRef.current));
+    }, 30_000);
+  }, [releaseMedia, setCallStatus]);
 
   const flushCandidates = useCallback(async (peer: RTCPeerConnection) => {
     const candidates = pendingCandidatesRef.current.splice(0);
@@ -125,14 +156,16 @@ export const VideoChat = forwardRef<VideoChatHandle, VideoChatProps>(function Vi
       const offer = await peer.createOffer();
       await peer.setLocalDescription(offer);
       if (peer.localDescription) await send({ type: "offer", description: peer.localDescription.toJSON() });
+      scheduleConnectionTimeout();
       setCallStatus("connecting", "Both cameras are ready. Connecting securely…");
     } catch (reason) {
       releaseMedia("error", reason instanceof Error ? reason.message : "Could not start the video connection.");
     }
-  }, [participantIndex, releaseMedia, send, setCallStatus]);
+  }, [participantIndex, releaseMedia, scheduleConnectionTimeout, send, setCallStatus]);
 
   const createPeer = useCallback(async (stream: MediaStream) => {
     const config = await getIceServers();
+    turnAvailableRef.current = config.turnAvailable;
     const peer = new RTCPeerConnection({ iceServers: config.iceServers });
     peerRef.current = peer;
     stream.getTracks().forEach((track) => peer.addTrack(track, stream));
@@ -151,17 +184,21 @@ export const VideoChat = forwardRef<VideoChatHandle, VideoChatProps>(function Vi
     };
     const updateConnection = () => {
       if (peer.connectionState === "connected" || peer.iceConnectionState === "connected" || peer.iceConnectionState === "completed") {
+        clearConnectionTimeout();
         setCallStatus("connected", "You’re live. This video chat is not recorded.");
       } else if (peer.connectionState === "failed" || peer.iceConnectionState === "failed") {
-        releaseMedia("error", "The video connection failed. Check your network or TURN relay, then retry.");
+        releaseMedia("error", videoConnectionError(config.turnAvailable));
       } else if (peer.connectionState === "disconnected" || peer.iceConnectionState === "disconnected") {
         setCallStatus("connecting", "Video connection interrupted. Trying to reconnect…");
+        scheduleConnectionTimeout();
+      } else if (peer.connectionState === "connecting" || peer.iceConnectionState === "checking") {
+        scheduleConnectionTimeout();
       }
     };
     peer.onconnectionstatechange = updateConnection;
     peer.oniceconnectionstatechange = updateConnection;
     return peer;
-  }, [getIceServers, releaseMedia, send, setCallStatus]);
+  }, [clearConnectionTimeout, getIceServers, releaseMedia, scheduleConnectionTimeout, send, setCallStatus]);
 
   const startMedia = useCallback(async () => {
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -183,11 +220,12 @@ export const VideoChat = forwardRef<VideoChatHandle, VideoChatProps>(function Vi
       localReadyRef.current = true;
       setCallStatus("connecting", "Camera ready. Connecting to your match…");
       await send({ type: "ready" });
+      scheduleConnectionTimeout();
       await createOfferWhenReady();
     } catch (reason) {
       releaseMedia("error", mediaAccessError(reason));
     }
-  }, [connected, partnerOnline, releaseMedia, conversationId, setCallStatus, startMedia, send, createOfferWhenReady]);
+  }, [connected, partnerOnline, releaseMedia, conversationId, setCallStatus, startMedia, send, scheduleConnectionTimeout, createOfferWhenReady]);
 
   const hangup = useCallback((notifyPartner = true) => {
     if (notifyPartner) void send({ type: "hangup" }).catch(() => undefined);
@@ -220,6 +258,7 @@ export const VideoChat = forwardRef<VideoChatHandle, VideoChatProps>(function Vi
         const answer = await peer.createAnswer();
         await peer.setLocalDescription(answer);
         if (peer.localDescription) await send({ type: "answer", description: peer.localDescription.toJSON() });
+        scheduleConnectionTimeout();
         setCallStatus("connecting", "Video is connecting…");
       } else if (signal.type === "answer") {
         if (participantIndex !== 1 || !peer) return;
@@ -232,7 +271,7 @@ export const VideoChat = forwardRef<VideoChatHandle, VideoChatProps>(function Vi
     })().catch((reason: unknown) => {
       releaseMedia("error", reason instanceof Error ? reason.message : "Video negotiation failed. Please retry.");
     });
-  }, [conversationId, createOfferWhenReady, flushCandidates, participantIndex, releaseMedia, send, setCallStatus]);
+  }, [conversationId, createOfferWhenReady, flushCandidates, participantIndex, releaseMedia, scheduleConnectionTimeout, send, setCallStatus]);
 
   useImperativeHandle(ref, () => ({ receiveSignal, hangup }), [receiveSignal, hangup]);
 
@@ -297,7 +336,7 @@ export const VideoChat = forwardRef<VideoChatHandle, VideoChatProps>(function Vi
         if (video) void video.play().then(() => setPlaybackBlocked(false)).catch(() => setPlaybackBlocked(true));
       }}>Tap to play video and audio</button>}
       {localStream && <div className="local-video-tile"><video ref={localVideoRef} autoPlay muted playsInline aria-label="Your camera preview" /><span className="local-video-label">YOU</span>{!cameraEnabled && <span className="video-tile-off"><CameraOff size={16} /> Camera off</span>}</div>}
-      <span className={`video-live-indicator ${status === "connected" ? "is-live" : ""}`}><i />{status === "connected" ? "LIVE" : status === "error" ? "CAMERA ISSUE" : "PRIVATE"}</span>
+      <span className={`video-live-indicator ${status === "connected" ? "is-live" : ""}`}><i />{status === "connected" ? "LIVE" : status === "error" ? "VIDEO ISSUE" : "PRIVATE"}</span>
       <button type="button" className="video-fullscreen-button" onClick={() => void toggleFullscreen()} aria-label={isFullscreen ? "Exit full screen" : "View video full screen"} title={isFullscreen ? "Exit full screen" : "View video full screen"}>{isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</button>
     </div>
     <div className="video-control-row">
@@ -315,7 +354,7 @@ export const VideoChat = forwardRef<VideoChatHandle, VideoChatProps>(function Vi
             setCameraEnabled(next);
           }}>{cameraEnabled ? <Camera size={16} /> : <CameraOff size={16} />}</button>
         </>}
-        {status === "error" && <button type="button" className="button button-primary video-retry" disabled={!connected || !partnerOnline} onClick={() => void startVideo()}><Video size={15} /> Retry camera</button>}
+        {status === "error" && <button type="button" className="button button-primary video-retry" disabled={!connected || !partnerOnline} onClick={() => void startVideo()}><Video size={15} /> Retry video</button>}
       </div>
     </div>
     <p className="video-privacy-note">Choosing video starts your camera after a match. Your browser may ask permission once; calls are not recorded.</p>
