@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
 import { ArrowLeft, ArrowRight, Ban, Flag, LoaderCircle, MessageCircle, Send, ShieldAlert, UserRound, X } from "lucide-react";
 import { createClient, type RealtimeChannel, type RealtimeChannelOptions, type SupabaseClient } from "@supabase/supabase-js";
 import { Brand } from "@/components/brand";
@@ -36,6 +36,9 @@ function friendlyError(message: string) {
   if (message.toLowerCase().includes("rate")) return "You’re sending messages quickly. Take a breath and try again in a moment.";
   return message || "Something went wrong. Please try again.";
 }
+function sendTypingEvent(channel: RealtimeChannel, senderIndex: number, isTyping: boolean) {
+  void channel.send({ type: "broadcast", event: "typing", payload: { sender_index: senderIndex, is_typing: isTyping } }).catch(() => undefined);
+}
 
 export function ChatApp() {
   const [session, setSession] = useState<GuestSession | null>(null);
@@ -50,6 +53,7 @@ export function ChatApp() {
   const [reportReason, setReportReason] = useState("harassment");
   const [connection, setConnection] = useState<"connecting" | "connected" | "reconnecting">("connecting");
   const [partnerOnline, setPartnerOnline] = useState(true);
+  const [partnerTyping, setPartnerTyping] = useState(false);
   const supabaseRef = useRef<BrowserSupabaseClient | null>(null);
   const channelRef = useRef<RealtimeChannel | null>(null);
   const tailRef = useRef<HTMLDivElement | null>(null);
@@ -60,6 +64,10 @@ export function ChatApp() {
   const authSubscriptionRef = useRef<{ unsubscribe: () => void } | null>(null);
   const localSessionPromiseRef = useRef<Promise<{ access_token: string; user_id: string }> | null>(null);
   const sendTimesRef = useRef<number[]>([]);
+  const ownTypingTimeoutRef = useRef<number | null>(null);
+  const partnerTypingTimeoutRef = useRef<number | null>(null);
+  const ownTypingActiveRef = useRef(false);
+  const lastTypingSentAtRef = useRef(0);
 
   const authenticatedFetch = useCallback(async (path: string, init: RequestInit = {}) => {
     if (!session) throw new Error("Your guest session is still starting. Try again in a moment.");
@@ -73,6 +81,12 @@ export function ChatApp() {
   }, [session]);
 
   const disconnectChannel = useCallback(async () => {
+    if (ownTypingTimeoutRef.current !== null) window.clearTimeout(ownTypingTimeoutRef.current);
+    if (partnerTypingTimeoutRef.current !== null) window.clearTimeout(partnerTypingTimeoutRef.current);
+    ownTypingTimeoutRef.current = null;
+    partnerTypingTimeoutRef.current = null;
+    ownTypingActiveRef.current = false;
+    lastTypingSentAtRef.current = 0;
     if (channelRef.current && supabaseRef.current) await supabaseRef.current.removeChannel(channelRef.current);
     channelRef.current = null;
   }, []);
@@ -87,7 +101,7 @@ export function ChatApp() {
     try { payload = await authenticatedFetch(`/api/conversations/${id}`) as ConversationSnapshot; }
     catch (error) { openingConversationRef.current = null; throw error; }
     if (cancelSearchRef.current) { openingConversationRef.current = null; return; }
-    setConversation(payload); setMessages(payload.messages ?? []); setPartnerOnline(payload.partnerOnline);
+    setConversation(payload); setMessages(payload.messages ?? []); setPartnerOnline(payload.partnerOnline); setPartnerTyping(false);
     setPhase(payload.status === "active" ? "chatting" : "ended");
     if (payload.status !== "active") return;
     const supabase = supabaseRef.current;
@@ -97,12 +111,26 @@ export function ChatApp() {
         const message = (event.payload as { message?: ChatMessage }).message;
         if (message && message.conversation_id === id && message.sender_index !== payload.participantIndex &&
           typeof message.content === "string" && message.content.length <= MAX_MESSAGE_LENGTH) {
+          setPartnerTyping(false);
+          if (partnerTypingTimeoutRef.current !== null) window.clearTimeout(partnerTypingTimeoutRef.current);
+          partnerTypingTimeoutRef.current = null;
           setMessages((current) => mergeMessages(current, [message]));
         }
+      })
+      .on("broadcast", { event: "typing" }, (event) => {
+        const typing = event.payload as { sender_index?: number; is_typing?: boolean };
+        const partnerIndex = payload.participantIndex === 1 ? 2 : 1;
+        if (typing.sender_index !== partnerIndex || typeof typing.is_typing !== "boolean") return;
+        setPartnerTyping(typing.is_typing);
+        if (partnerTypingTimeoutRef.current !== null) window.clearTimeout(partnerTypingTimeoutRef.current);
+        partnerTypingTimeoutRef.current = typing.is_typing
+          ? window.setTimeout(() => { setPartnerTyping(false); partnerTypingTimeoutRef.current = null; }, 2600)
+          : null;
       })
       .on("postgres_changes", { event: "UPDATE", schema: "public", table: "conversations", filter: `id=eq.${id}` }, (event) => {
         const record = event.new as { status?: string; ended_reason?: string | null };
         if (record.status === "ended") {
+          setPartnerTyping(false);
           void disconnectChannel();
           setPhase("ended"); setPartnerOnline(false); setConversation(null); setMessages([]);
           if (record.ended_reason === "disconnect") setError("The other person disconnected. You can look for someone new.");
@@ -287,15 +315,52 @@ export function ChatApp() {
 
   const newestMessageId = messages.at(-1)?.id;
   useEffect(() => { tailRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [newestMessageId]);
+  useEffect(() => { if (partnerTyping) tailRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [partnerTyping]);
   useEffect(() => {
     if (!toast) return;
     const timer = window.setTimeout(() => setToast(""), 2600);
     return () => window.clearTimeout(timer);
   }, [toast]);
 
+  const stopOwnTyping = () => {
+    if (ownTypingTimeoutRef.current !== null) window.clearTimeout(ownTypingTimeoutRef.current);
+    ownTypingTimeoutRef.current = null;
+    if (ownTypingActiveRef.current && conversation && channelRef.current) {
+      sendTypingEvent(channelRef.current, conversation.participantIndex, false);
+    }
+    ownTypingActiveRef.current = false;
+    lastTypingSentAtRef.current = 0;
+  };
+
+  const onDraftChange = (event: ChangeEvent<HTMLTextAreaElement>) => {
+    const value = event.currentTarget.value;
+    setDraft(value);
+    event.currentTarget.style.height = "auto";
+    event.currentTarget.style.height = `${Math.min(event.currentTarget.scrollHeight, 130)}px`;
+
+    const channel = channelRef.current;
+    if (!channel || !conversation || connection !== "connected" || !partnerOnline) return;
+    if (!value.trim()) { stopOwnTyping(); return; }
+
+    const now = Date.now();
+    if (!ownTypingActiveRef.current || now - lastTypingSentAtRef.current >= 1100) {
+      sendTypingEvent(channel, conversation.participantIndex, true);
+      ownTypingActiveRef.current = true;
+      lastTypingSentAtRef.current = now;
+    }
+    if (ownTypingTimeoutRef.current !== null) window.clearTimeout(ownTypingTimeoutRef.current);
+    ownTypingTimeoutRef.current = window.setTimeout(() => {
+      ownTypingTimeoutRef.current = null;
+      if (ownTypingActiveRef.current) sendTypingEvent(channel, conversation.participantIndex, false);
+      ownTypingActiveRef.current = false;
+      lastTypingSentAtRef.current = 0;
+    }, 1500);
+  };
+
   const sendMessage = async (event?: FormEvent) => {
     event?.preventDefault(); const content = draft.trim();
     if (!content || !conversation || busy || content.length > MAX_MESSAGE_LENGTH || connection !== "connected" || !partnerOnline) return;
+    stopOwnTyping();
     const now = Date.now();
     sendTimesRef.current = sendTimesRef.current.filter((sentAt) => now - sentAt < 10_000);
     if (sendTimesRef.current.length >= 8) { setError("Please wait a moment before sending another message."); return; }
@@ -327,6 +392,7 @@ export function ChatApp() {
 
   const endConversation = async (next: boolean) => {
     if (busy) return;
+    stopOwnTyping();
     setBusy(true); setModal(null); setError("");
     try {
       if (conversation) await authenticatedFetch(`/api/conversations/${conversation.id}/end`, { method: "POST", body: JSON.stringify({ reason: next ? "next" : "ended" }) });
@@ -338,6 +404,7 @@ export function ChatApp() {
 
   const performSafetyAction = async (action: SafetyAction) => {
     if (!conversation || busy) return;
+    stopOwnTyping();
     setBusy(true); setModal(null); setError("");
     try {
       await authenticatedFetch(`/api/conversations/${conversation.id}/safety`, { method: "POST", body: JSON.stringify({ action, reason: action === "report" ? reportReason : undefined }) });
@@ -366,9 +433,11 @@ export function ChatApp() {
             <div className="chat-actions"><button className="icon-button" type="button" aria-label="Report this person" title="Report" onClick={() => setModal("report")}><Flag size={15} /></button><button className="icon-button danger" type="button" aria-label="Block this person" title="Block" onClick={() => setModal("block")}><Ban size={15} /></button><button className="button button-secondary" type="button" disabled={busy} onClick={() => void endConversation(true)}><ArrowRight size={14} /> Next</button><button className="icon-button" type="button" aria-label="End conversation" title="End conversation" onClick={() => setModal("end")}><X size={16} /></button></div>
           </div>
           <div className="chat-messages" aria-live="polite"><span className="chat-start-note">Messages are not saved and disappear when this chat ends.</span>
-            {messages.map((message) => <div className={`message-row ${message.sender_index === conversation.participantIndex ? "own" : "other"}`} key={message.id}><span className="message-bubble">{message.content}</span><time className="message-time" dateTime={message.created_at}>{new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(new Date(message.created_at))}</time></div>)}<div ref={tailRef} />
+            {messages.map((message) => <div className={`message-row ${message.sender_index === conversation.participantIndex ? "own" : "other"}`} key={message.id}><span className="message-bubble">{message.content}</span><time className="message-time" dateTime={message.created_at}>{new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(new Date(message.created_at))}</time></div>)}
+            {partnerTyping && <div className="typing-indicator" role="status" aria-label="Someone is typing"><span className="typing-dots" aria-hidden="true"><i /><i /><i /></span><span>Someone is typing</span></div>}
+            <div ref={tailRef} />
           </div>
-          <div className="composer-wrap"><form className="composer" onSubmit={(event) => void sendMessage(event)}><textarea ref={composerRef} value={draft} maxLength={MAX_MESSAGE_LENGTH} rows={1} placeholder="Write a message…" aria-label="Write a message" onChange={(event) => { setDraft(event.target.value); event.currentTarget.style.height = "auto"; event.currentTarget.style.height = `${Math.min(event.currentTarget.scrollHeight, 130)}px`; }} onKeyDown={onComposerKeyDown} /><button className="send-button" type="submit" aria-label="Send message" disabled={busy || !draft.trim() || connection !== "connected" || !partnerOnline}><Send size={16} /></button></form><div className="composer-hint"><span>Enter to send · Shift + Enter for a new line</span><span>{draft.length}/{MAX_MESSAGE_LENGTH}</span></div></div>
+          <div className="composer-wrap"><form className="composer" onSubmit={(event) => void sendMessage(event)}><textarea ref={composerRef} value={draft} maxLength={MAX_MESSAGE_LENGTH} rows={1} placeholder="Write a message…" aria-label="Write a message" onChange={onDraftChange} onKeyDown={onComposerKeyDown} /><button className="send-button" type="submit" aria-label="Send message" disabled={busy || !draft.trim() || connection !== "connected" || !partnerOnline}><Send size={16} /></button></form><div className="composer-hint"><span>Enter to send · Shift + Enter for a new line</span><span>{draft.length}/{MAX_MESSAGE_LENGTH}</span></div></div>
         </> : <div className="empty-state">
           <span className="orbit-loader">{phase === "searching" ? <LoaderCircle size={25} className="animate-spin" /> : phase === "setup-error" ? <ShieldAlert size={25} /> : <MessageCircle size={24} />}</span>
           <h1>{phase === "loading" ? "Starting your guest session" : phase === "searching" ? "Finding someone new" : phase === "setup-error" ? "Almost ready" : "Ready for another hello?"}</h1>

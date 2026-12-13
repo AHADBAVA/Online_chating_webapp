@@ -99,6 +99,11 @@ button,textarea { font:inherit; } button { cursor:pointer; } a { color:inherit; 
 .message-row.own .message-bubble { color:white; background:#3157d5; border-bottom-right-radius:5px; }
 .message-row.other .message-bubble { color:var(--ink); background:var(--surface-soft); border-bottom-left-radius:5px; }
 .message-time { margin:5px 3px 0; color:var(--muted); font-size:10px; }
+.typing-indicator { align-self:flex-start; display:flex; align-items:center; gap:8px; color:var(--muted); font-size:11px; }
+.typing-dots { display:flex; align-items:center; gap:3px; padding:10px 12px; border-radius:14px; background:var(--surface-soft); }
+.typing-dots i { width:5px; height:5px; border-radius:50%; background:currentColor; opacity:.5; animation:typing-bounce 1s ease-in-out infinite; }
+.typing-dots i:nth-child(2) { animation-delay:.14s; } .typing-dots i:nth-child(3) { animation-delay:.28s; }
+@keyframes typing-bounce { 0%,60%,100% { transform:translateY(0); } 30% { transform:translateY(-3px); } }
 .composer-wrap { padding:14px 19px 16px; border-top:1px solid var(--line); background:var(--surface); }
 .composer { display:flex; align-items:flex-end; gap:10px; padding:7px 8px 7px 14px; border:1px solid var(--line); border-radius:15px; background:var(--canvas); }
 .composer textarea { width:100%; max-height:130px; min-height:38px; resize:none; padding:9px 0; border:0; outline:0; color:var(--ink); background:transparent; font-size:13px; line-height:1.5; }
