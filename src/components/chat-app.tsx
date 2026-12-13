@@ -7,7 +7,7 @@ import { createClient, type RealtimeChannel, type RealtimeChannelOptions, type S
 import { Brand } from "@/components/brand";
 import { OnlineUsersCounter } from "@/components/online-users";
 import { VideoChat, type VideoChatHandle } from "@/components/video-chat";
-import type { ChatMessage, ConversationSnapshot, MatchmakingResult, SafetyAction } from "@/lib/types";
+import type { ChatMessage, ChatMode, ConversationSnapshot, MatchmakingResult, SafetyAction } from "@/lib/types";
 import type { IceServerResponse, VideoSignal } from "@/lib/video-signaling";
 
 const MAX_MESSAGE_LENGTH = 1000;
@@ -44,7 +44,7 @@ function sendTypingEvent(channel: RealtimeChannel, senderIndex: number, isTyping
   void channel.send({ type: "broadcast", event: "typing", payload: { sender_index: senderIndex, is_typing: isTyping } }).catch(() => undefined);
 }
 
-export function ChatApp() {
+export function ChatApp({ mode }: { mode: ChatMode }) {
   const [session, setSession] = useState<GuestSession | null>(null);
   const [phase, setPhase] = useState<"loading" | "searching" | "chatting" | "ended" | "setup-error">("loading");
   const [conversation, setConversation] = useState<ConversationSnapshot | null>(null);
@@ -58,6 +58,7 @@ export function ChatApp() {
   const [connection, setConnection] = useState<"connecting" | "connected" | "reconnecting">("connecting");
   const [partnerOnline, setPartnerOnline] = useState(true);
   const [partnerTyping, setPartnerTyping] = useState(false);
+  const [activeModeForMismatch, setActiveModeForMismatch] = useState<ChatMode | null>(null);
   const supabaseRef = useRef<BrowserSupabaseClient | null>(null);
   const channelRef = useRef<RealtimeChannel | null>(null);
   const videoCallRef = useRef<VideoChatHandle | null>(null);
@@ -133,6 +134,13 @@ export function ChatApp() {
     try { payload = await authenticatedFetch(`/api/conversations/${id}`) as ConversationSnapshot; }
     catch (error) { openingConversationRef.current = null; throw error; }
     if (cancelSearchRef.current) { openingConversationRef.current = null; return; }
+    if (payload.chatMode !== mode) {
+      openingConversationRef.current = null;
+      setActiveModeForMismatch(payload.chatMode);
+      setError(`This guest session already has an active ${payload.chatMode} chat.`);
+      setPhase("ended");
+      return;
+    }
     setConversation(payload); setMessages(payload.messages ?? []); setPartnerOnline(payload.partnerOnline); setPartnerTyping(false);
     setPhase(payload.status === "active" ? "chatting" : "ended");
     if (payload.status !== "active") return;
@@ -178,12 +186,13 @@ export function ChatApp() {
         else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") setConnection("reconnecting");
       });
     channelRef.current = channel;
-  }, [authenticatedFetch, disconnectChannel]);
+  }, [authenticatedFetch, disconnectChannel, mode]);
 
   const beginSearching = useCallback(() => {
     cancelSearchRef.current = false;
     shouldAutoScrollRef.current = true;
     setError("");
+    setActiveModeForMismatch(null);
     setConversation(null);
     setMessages([]);
     setPhase("searching");
@@ -264,15 +273,23 @@ export function ChatApp() {
       if (stopped || busyRef.current) return;
       busyRef.current = true;
       try {
-        const result = await authenticatedFetch("/api/matchmaking", { method: "POST" }) as MatchmakingResult;
-        if (!stopped && result.state === "matched" && result.conversationId) { setConnection("connecting"); await connectConversation(result.conversationId); }
+        const result = await authenticatedFetch("/api/matchmaking", { method: "POST", body: JSON.stringify({ mode }) }) as MatchmakingResult;
+        if (stopped) return;
+        if (result.state === "mode_mismatch") {
+          setActiveModeForMismatch(result.activeMode ?? "text");
+          setError(`This guest session already has an active ${result.activeMode ?? "text"} chat. Return to it before starting a ${mode} chat.`);
+          setPhase("ended");
+        } else if (result.state === "matched" && result.conversationId) {
+          setConnection("connecting");
+          await connectConversation(result.conversationId);
+        }
       } catch (reason) {
         if (!stopped) { setError(reason instanceof Error ? friendlyError(reason.message) : "Connection interrupted."); setPhase("ended"); }
       } finally { busyRef.current = false; }
     };
     void poll(); const timer = window.setInterval(() => void poll(), isLocalDevelopment() ? 1500 : 8000);
     return () => { stopped = true; window.clearInterval(timer); };
-  }, [session, phase, authenticatedFetch, connectConversation]);
+  }, [session, phase, authenticatedFetch, connectConversation, mode]);
 
   useEffect(() => {
     if (!session || phase !== "chatting" || !conversation?.id || supabaseRef.current) return;
@@ -474,13 +491,13 @@ export function ChatApp() {
     <header className="chat-topbar"><div className="chat-topbar-left"><Link className="back-link" href="/" aria-label="Back to home"><ArrowLeft size={17} /></Link><Link href="/"><Brand /></Link></div><div className="chat-topbar-right"><OnlineUsersCounter /><span className="privacy-note"><ShieldAlert size={14} /> Stay kind. Keep details private.</span></div></header>
     <div className="chat-content">
       {error && <div className="error-banner" role="status">{error}</div>}
-      <section className="chat-frame" aria-label="Chat">
+      <section className="chat-frame" aria-label={mode === "video" ? "Video chat" : "Text chat"}>
         {showChat ? <>
           <div className="chat-frame-head">
             <div className="stranger-label"><span className="stranger-avatar"><UserRound size={19} /></span><span><strong>Someone new</strong><span className="status-line"><i className={`status-light ${partnerOnline ? "" : "offline"}`} />{partnerOnline ? connection === "connected" ? "Connected" : "Reconnecting…" : "Person disconnected"}</span></span></div>
             <div className="chat-actions"><button className="icon-button" type="button" aria-label="Report this person" title="Report" onClick={() => setModal("report")}><Flag size={15} /></button><button className="icon-button danger" type="button" aria-label="Block this person" title="Block" onClick={() => setModal("block")}><Ban size={15} /></button><button className="button button-secondary" type="button" aria-label="Skip this person" title="Skip to someone new" disabled={busy} onClick={() => void endConversation(true)}><ArrowRight size={14} /> Skip</button><button className="icon-button" type="button" aria-label="End conversation" title="End conversation" onClick={() => setModal("end")}><X size={16} /></button></div>
           </div>
-          <VideoChat
+          {mode === "video" && <VideoChat
             key={conversation.id}
             ref={videoCallRef}
             conversationId={conversation.id}
@@ -489,7 +506,7 @@ export function ChatApp() {
             partnerOnline={partnerOnline}
             getIceServers={getIceServers}
             sendSignal={sendVideoSignal}
-          />
+          />}
           <div className="chat-messages" ref={messagesContainerRef} onScroll={(event) => {
             const element = event.currentTarget;
             shouldAutoScrollRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 90;
@@ -500,12 +517,12 @@ export function ChatApp() {
           <div className="composer-wrap"><form className="composer" onSubmit={(event) => void sendMessage(event)}><textarea ref={composerRef} value={draft} maxLength={MAX_MESSAGE_LENGTH} rows={1} placeholder="Write a message…" aria-label="Write a message" onChange={onDraftChange} onKeyDown={onComposerKeyDown} /><button className="send-button" type="submit" aria-label="Send message" disabled={busy || !draft.trim() || connection !== "connected" || !partnerOnline}><Send size={16} /></button></form><div className="composer-hint"><span>Enter to send · Shift + Enter for a new line</span><span>{draft.length}/{MAX_MESSAGE_LENGTH}</span></div></div>
         </> : <div className="empty-state">
           <span className="orbit-loader">{phase === "searching" ? <LoaderCircle size={25} className="animate-spin" /> : phase === "setup-error" ? <ShieldAlert size={25} /> : <MessageCircle size={24} />}</span>
-          <h1>{phase === "loading" ? "Starting your guest session" : phase === "searching" ? "Finding someone new" : phase === "setup-error" ? "Almost ready" : "Ready for another hello?"}</h1>
-          <p>{phase === "loading" ? "Getting a private guest session ready. This usually takes a moment." : phase === "searching" ? "We’ll connect you as soon as another person is ready to chat." : phase === "setup-error" ? "Add your Supabase project URL and public key to the environment, then restart the app." : "You can start a fresh conversation whenever you’re ready."}</p>
+          <h1>{phase === "loading" ? "Starting your guest session" : phase === "searching" ? `Finding a ${mode === "video" ? "video" : "text"} chat` : phase === "setup-error" ? "Almost ready" : activeModeForMismatch ? "A different chat is already open" : "Ready for another hello?"}</h1>
+          <p>{phase === "loading" ? "Getting a private guest session ready. This usually takes a moment." : phase === "searching" ? `We’ll match you with someone who chose ${mode === "video" ? "video chat" : "text chat"}.` : phase === "setup-error" ? "Add your Supabase project URL and public key to the environment, then restart the app." : activeModeForMismatch ? `This guest session is already in an active ${activeModeForMismatch} conversation. Return to it or end it before choosing another chat type.` : "You can start a fresh conversation whenever you’re ready."}</p>
           {phase === "searching" && <div className="search-indicator"><span><i /><i /><i /></span> Looking for an available person</div>}
-          {phase === "searching" && isLocalDevelopment() && <p className="local-mode-hint">Open /chat in a second browser profile to join as another local guest.</p>}
+          {phase === "searching" && isLocalDevelopment() && <p className="local-mode-hint">Open /chat?mode={mode} in a second browser profile to join another local {mode} guest.</p>}
           {phase === "searching" && <div className="empty-actions"><button className="button button-quiet" type="button" onClick={() => void leaveQueue()}>Cancel search</button></div>}
-          {phase === "ended" && <div className="empty-actions"><button className="button button-primary" type="button" onClick={() => void beginSearching()}>Find someone new <ArrowRight size={15} /></button></div>}
+          {phase === "ended" && <div className="empty-actions">{activeModeForMismatch ? <Link className="button button-primary" href={`/chat?mode=${activeModeForMismatch}`}>Return to {activeModeForMismatch} chat <ArrowRight size={15} /></Link> : <button className="button button-primary" type="button" onClick={() => void beginSearching()}>Find someone new <ArrowRight size={15} /></button>}</div>}
           {phase === "setup-error" && <div className="empty-actions"><Link className="button button-secondary" href="/">Back to home</Link></div>}
         </div>}
       </section>

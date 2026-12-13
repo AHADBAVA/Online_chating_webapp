@@ -1,10 +1,11 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { ChatMessage } from "@/lib/types";
+import type { ChatMessage, ChatMode } from "@/lib/types";
 import type { VideoSignal } from "@/lib/video-signaling";
 
 type LocalConversation = {
   id: string;
+  chatMode: ChatMode;
   participants: [string, string];
   status: "active" | "ended";
   endedReason: string | null;
@@ -21,7 +22,7 @@ type LocalRealtimeListener = { userId: string; send: (event: LocalRealtimeEvent)
 
 type LocalState = {
   sessions: Map<string, string>;
-  queue: Map<string, number>;
+  queue: Map<string, { chatMode: ChatMode; enqueuedAt: number; lastSeenAt: number }>;
   activeConversations: Map<string, string>;
   conversations: Map<string, LocalConversation>;
   blockedPairs: Set<string>;
@@ -89,23 +90,28 @@ function publishLocalPresence(conversationId: string) {
   }
 }
 
-function matchmakingStep(userId: string) {
+function matchmakingStep(userId: string, chatMode: ChatMode) {
   const activeId = state.activeConversations.get(userId);
   const active = activeId ? state.conversations.get(activeId) : undefined;
-  if (active?.status === "active") return { state: "matched", conversation_id: active.id };
+  if (active?.status === "active") {
+    const activeMode = active.chatMode ?? "text";
+    if (activeMode !== chatMode) return { state: "mode_mismatch", active_mode: activeMode };
+    return { state: "matched", conversation_id: active.id };
+  }
   if (activeId) state.activeConversations.delete(userId);
 
   const now = Date.now();
-  for (const [queuedUser, lastSeen] of state.queue) {
-    if (now - lastSeen > 75_000) state.queue.delete(queuedUser);
+  for (const [queuedUser, entry] of state.queue) {
+    if (typeof entry === "number" || now - entry.lastSeenAt > 75_000) state.queue.delete(queuedUser);
   }
 
   const candidates = [...state.queue.entries()]
-    .filter(([queuedUser]) => queuedUser !== userId && !state.activeConversations.has(queuedUser))
-    .sort((left, right) => left[1] - right[1]);
+    .filter(([queuedUser, entry]) => queuedUser !== userId && entry.chatMode === chatMode && !state.activeConversations.has(queuedUser))
+    .sort((left, right) => left[1].enqueuedAt - right[1].enqueuedAt);
   const candidate = candidates.find(([queuedUser]) => !state.blockedPairs.has(pairKey(userId, queuedUser)));
   if (!candidate) {
-    state.queue.set(userId, now);
+    const previous = state.queue.get(userId);
+    state.queue.set(userId, { chatMode, enqueuedAt: previous?.chatMode === chatMode ? previous.enqueuedAt : now, lastSeenAt: now });
     return { state: "waiting" };
   }
 
@@ -115,6 +121,7 @@ function matchmakingStep(userId: string) {
   const id = randomUUID();
   const conversation: LocalConversation = {
     id,
+    chatMode,
     participants: [partnerId, userId],
     status: "active",
     endedReason: null,
@@ -130,7 +137,7 @@ function runLocalRpc(userId: string, name: string, args: Record<string, unknown>
   const conversationId = String(args.p_conversation_id ?? "");
   switch (name) {
     case "matchmaking_step":
-      return matchmakingStep(userId);
+      return matchmakingStep(userId, args.p_mode === "video" ? "video" : "text");
     case "leave_matchmaking":
       state.queue.delete(userId);
       return null;
@@ -138,7 +145,7 @@ function runLocalRpc(userId: string, name: string, args: Record<string, unknown>
       const conversation = conversationFor(userId, conversationId);
       const partnerId = conversation.participants.find((id) => id !== userId)!;
       const partnerOnline = conversation.status === "active" && Date.now() - (conversation.lastSeen.get(partnerId) ?? 0) <= 90_000;
-      return { status: conversation.status, participant_index: participantIndex(conversation, userId), partner_online: partnerOnline };
+      return { status: conversation.status, chat_mode: conversation.chatMode ?? "text", participant_index: participantIndex(conversation, userId), partner_online: partnerOnline };
     }
     case "send_message": {
       const conversation = conversationFor(userId, conversationId);

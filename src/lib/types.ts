@@ -1,4 +1,5 @@
 export type SafetyAction = "report" | "block";
+export type ChatMode = "text" | "video";
 
 export interface ChatMessage {
   id: string;
@@ -12,9 +13,14 @@ export interface ChatMessage {
 export interface ConversationSnapshot {
   id: string;
   status: "active" | "ended";
+  chatMode: ChatMode;
   participantIndex: 1 | 2;
   partnerOnline: boolean;
   messages: ChatMessage[];
 }
 
-export interface MatchmakingResult { state: "waiting" | "matched"; conversationId?: string; }
+export interface MatchmakingResult {
+  state: "waiting" | "matched" | "mode_mismatch";
+  conversationId?: string;
+  activeMode?: ChatMode;
+}

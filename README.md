@@ -11,7 +11,7 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:3000, choose **Start chatting**, then open `/chat` in a second independent browser profile to try matchmaking and messaging. When no Supabase variables are set, development uses an in-memory guest backend and live event stream. Message text exists in the browser tabs and is relayed while delivered; it is not retained by the app. Session and matchmaking state clear when the dev server restarts. This mode is enabled only by `npm run dev` and is not for public deployments.
+Open http://localhost:3000 and choose **Start text chat** or **Start video chat**. Open the same mode in a second independent browser profile to try matching. Text-mode users match with text-mode users; video-mode users match with video-mode users and can still use text below the video. When no Supabase variables are set, development uses an in-memory guest backend and live event stream. Message text exists in the browser tabs and is relayed while delivered; it is not retained by the app. Session and matchmaking state clear when the dev server restarts. This mode is enabled only by `npm run dev` and is not for public deployments.
 
 ## Supabase setup
 
@@ -19,7 +19,7 @@ Requirements: Node.js 20.19+ or 22.13+ and a Supabase project with Anonymous Sig
 
 1. Create a Supabase project and enable **Authentication → Sign In / Providers → Anonymous Sign-Ins**.
 2. Copy `.env.example` to `.env.local` and fill in the project URL and the publishable key (or legacy anon key). These are public client credentials; never add a service-role key to this app.
-3. Apply the database migration with the Supabase CLI:
+3. Apply all database migrations with the Supabase CLI:
 
    ```powershell
    npx supabase login
@@ -27,7 +27,7 @@ Requirements: Node.js 20.19+ or 22.13+ and a Supabase project with Anonymous Sig
    npx supabase db push
    ```
 
-   Alternatively, apply both files in `supabase/migrations/` in timestamp order through the SQL Editor. The second migration removes the old persisted message table and enables private, non-persistent Broadcast delivery.
+   Alternatively, apply the files in `supabase/migrations/` in timestamp order through the SQL Editor. The migrations enable private ephemeral chat delivery and add mode-specific matchmaking. Apply migrations before deploying frontend code that sends a chat mode.
 4. Install and start the app:
 
    ```powershell
@@ -63,6 +63,7 @@ The service-role key is not needed. Do not add it to a `NEXT_PUBLIC_` variable o
 ## Architecture and safeguards
 
 - Match selection runs in `matchmaking_step()` under a PostgreSQL transaction advisory lock. A database constraint allows one active conversation per guest. Queue entries expire after 75 seconds without a poll.
+- Text and video users enter separate matchmaking queues. Video-mode conversations still include the live text chat as a fallback.
 - The single matchmaking lock favors correctness at the initial scale. Before supporting high queue volume, load-test and shard the queue/locking strategy so matching traffic does not serialize behind one lock.
 - Conversation reads require participant membership. Database mutations run through narrowly scoped authenticated RPCs; tables do not grant direct client write access.
 - Private Supabase Realtime Broadcast channels deliver messages to the active participants. Broadcast persistence is not authorized. Local development uses an in-memory server event stream.
