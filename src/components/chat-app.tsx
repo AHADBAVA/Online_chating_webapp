@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
-import { ArrowLeft, ArrowRight, Ban, Flag, LoaderCircle, MessageCircle, Send, ShieldAlert, UserRound, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Ban, Flag, LoaderCircle, MessageCircle, Send, ShieldAlert, UserRound, Video, X } from "lucide-react";
 import { createClient, type RealtimeChannel, type RealtimeChannelOptions, type SupabaseClient } from "@supabase/supabase-js";
 import { Brand } from "@/components/brand";
 import { OnlineUsersCounter } from "@/components/online-users";
@@ -58,6 +58,7 @@ export function ChatApp({ mode }: { mode: ChatMode }) {
   const [connection, setConnection] = useState<"connecting" | "connected" | "reconnecting">("connecting");
   const [partnerOnline, setPartnerOnline] = useState(true);
   const [partnerTyping, setPartnerTyping] = useState(false);
+  const [signalLoss, setSignalLoss] = useState(false);
   const [activeModeForMismatch, setActiveModeForMismatch] = useState<ChatMode | null>(null);
   const supabaseRef = useRef<BrowserSupabaseClient | null>(null);
   const channelRef = useRef<RealtimeChannel | null>(null);
@@ -141,6 +142,7 @@ export function ChatApp({ mode }: { mode: ChatMode }) {
       setPhase("ended");
       return;
     }
+    setSignalLoss(false);
     setConversation(payload); setMessages(payload.messages ?? []); setPartnerOnline(payload.partnerOnline); setPartnerTyping(false);
     setPhase(payload.status === "active" ? "chatting" : "ended");
     if (payload.status !== "active") return;
@@ -188,9 +190,10 @@ export function ChatApp({ mode }: { mode: ChatMode }) {
     channelRef.current = channel;
   }, [authenticatedFetch, disconnectChannel, mode]);
 
-  const beginSearching = useCallback(() => {
+  const beginSearching = useCallback((showSignalLoss = false) => {
     cancelSearchRef.current = false;
     shouldAutoScrollRef.current = true;
+    setSignalLoss(showSignalLoss);
     setError("");
     setActiveModeForMismatch(null);
     setConversation(null);
@@ -461,7 +464,7 @@ export function ChatApp({ mode }: { mode: ChatMode }) {
     try {
       if (conversation) await authenticatedFetch(`/api/conversations/${conversation.id}/end`, { method: "POST", body: JSON.stringify({ reason: next ? "next" : "ended" }) });
       await disconnectChannel(); setConversation(null); setMessages([]); openingConversationRef.current = null;
-      if (next) await beginSearching(); else setPhase("ended");
+      if (next) await beginSearching(true); else setPhase("ended");
     } catch (reason) { setError(reason instanceof Error ? friendlyError(reason.message) : "Could not end the conversation."); }
     finally { setBusy(false); }
   };
@@ -481,13 +484,29 @@ export function ChatApp({ mode }: { mode: ChatMode }) {
 
   const leaveQueue = async () => {
     cancelSearchRef.current = true;
+    setSignalLoss(false);
     setPhase("ended");
     while (busyRef.current) await new Promise((resolve) => window.setTimeout(resolve, 50));
     try { await authenticatedFetch("/api/matchmaking", { method: "DELETE" }); } catch { /* queue expires automatically */ }
   };
 
   const showChat = phase === "chatting" && conversation;
-  return <main className="chat-page">
+  const messageHistory = <div className="chat-messages" ref={messagesContainerRef} onScroll={(event) => {
+    const element = event.currentTarget;
+    shouldAutoScrollRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 90;
+  }} aria-live="polite"><span className="chat-start-note">Messages are not saved and disappear when this chat ends.</span>
+    {messages.map((message) => <div className={`message-row ${message.sender_index === conversation?.participantIndex ? "own" : "other"}`} key={message.id}><span className="message-bubble">{message.content}</span><time className="message-time" dateTime={message.created_at}>{new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(new Date(message.created_at))}</time></div>)}
+    {partnerTyping && <div className="typing-indicator" role="status" aria-label="Someone is typing"><span className="typing-dots" aria-hidden="true"><i /><i /><i /></span><span>Someone is typing</span></div>}
+  </div>;
+  const messageComposer = <div className="composer-wrap"><form className="composer" onSubmit={(event) => void sendMessage(event)}><textarea ref={composerRef} value={draft} maxLength={MAX_MESSAGE_LENGTH} rows={1} placeholder="Write a message…" aria-label="Write a message" onChange={onDraftChange} onKeyDown={onComposerKeyDown} /><button className="send-button" type="submit" aria-label="Send message" disabled={busy || !draft.trim() || connection !== "connected" || !partnerOnline}><Send size={16} /></button></form><div className="composer-hint"><span>Enter to send · Shift + Enter for a new line</span><span>{draft.length}/{MAX_MESSAGE_LENGTH}</span></div></div>;
+
+  useEffect(() => {
+    if (!signalLoss) return;
+    const timer = window.setTimeout(() => setSignalLoss(false), 1150);
+    return () => window.clearTimeout(timer);
+  }, [signalLoss]);
+
+  return <main className={`chat-page ${mode === "video" ? "video-mode-page" : ""}`}>
     <header className="chat-topbar"><div className="chat-topbar-left"><Link className="back-link" href="/" aria-label="Back to home"><ArrowLeft size={17} /></Link><Link href="/"><Brand /></Link></div><div className="chat-topbar-right"><OnlineUsersCounter /><span className="privacy-note"><ShieldAlert size={14} /> Stay kind. Keep details private.</span></div></header>
     <div className="chat-content">
       {error && <div className="error-banner" role="status">{error}</div>}
@@ -497,25 +516,23 @@ export function ChatApp({ mode }: { mode: ChatMode }) {
             <div className="stranger-label"><span className="stranger-avatar"><UserRound size={19} /></span><span><strong>Someone new</strong><span className="status-line"><i className={`status-light ${partnerOnline ? "" : "offline"}`} />{partnerOnline ? connection === "connected" ? "Connected" : "Reconnecting…" : "Person disconnected"}</span></span></div>
             <div className="chat-actions"><button className="icon-button" type="button" aria-label="Report this person" title="Report" onClick={() => setModal("report")}><Flag size={15} /></button><button className="icon-button danger" type="button" aria-label="Block this person" title="Block" onClick={() => setModal("block")}><Ban size={15} /></button><button className="button button-secondary" type="button" aria-label="Skip this person" title="Skip to someone new" disabled={busy} onClick={() => void endConversation(true)}><ArrowRight size={14} /> Skip</button><button className="icon-button" type="button" aria-label="End conversation" title="End conversation" onClick={() => setModal("end")}><X size={16} /></button></div>
           </div>
-          {mode === "video" && <VideoChat
-            key={conversation.id}
-            ref={videoCallRef}
-            conversationId={conversation.id}
-            participantIndex={conversation.participantIndex}
-            connected={connection === "connected"}
-            partnerOnline={partnerOnline}
-            getIceServers={getIceServers}
-            sendSignal={sendVideoSignal}
-          />}
-          <div className="chat-messages" ref={messagesContainerRef} onScroll={(event) => {
-            const element = event.currentTarget;
-            shouldAutoScrollRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 90;
-          }} aria-live="polite"><span className="chat-start-note">Messages are not saved and disappear when this chat ends.</span>
-            {messages.map((message) => <div className={`message-row ${message.sender_index === conversation.participantIndex ? "own" : "other"}`} key={message.id}><span className="message-bubble">{message.content}</span><time className="message-time" dateTime={message.created_at}>{new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(new Date(message.created_at))}</time></div>)}
-            {partnerTyping && <div className="typing-indicator" role="status" aria-label="Someone is typing"><span className="typing-dots" aria-hidden="true"><i /><i /><i /></span><span>Someone is typing</span></div>}
-          </div>
-          <div className="composer-wrap"><form className="composer" onSubmit={(event) => void sendMessage(event)}><textarea ref={composerRef} value={draft} maxLength={MAX_MESSAGE_LENGTH} rows={1} placeholder="Write a message…" aria-label="Write a message" onChange={onDraftChange} onKeyDown={onComposerKeyDown} /><button className="send-button" type="submit" aria-label="Send message" disabled={busy || !draft.trim() || connection !== "connected" || !partnerOnline}><Send size={16} /></button></form><div className="composer-hint"><span>Enter to send · Shift + Enter for a new line</span><span>{draft.length}/{MAX_MESSAGE_LENGTH}</span></div></div>
-        </> : <div className="empty-state">
+          {mode === "video" ? <div className="video-mode-layout">
+            <VideoChat
+              key={conversation.id}
+              ref={videoCallRef}
+              conversationId={conversation.id}
+              participantIndex={conversation.participantIndex}
+              connected={connection === "connected"}
+              partnerOnline={partnerOnline}
+              getIceServers={getIceServers}
+              sendSignal={sendVideoSignal}
+            />
+            <aside className="video-chat-sidebar" aria-label="Live text chat"><div className="video-chat-sidebar-head"><MessageCircle size={16} /><span>Live messages</span></div>{messageHistory}{messageComposer}</aside>
+          </div> : <>{messageHistory}{messageComposer}</>}
+        </> : mode === "video" && phase === "searching" ? <div className={`video-search-state ${signalLoss ? "signal-lost" : ""}`}>
+          <div className="signal-tv" aria-label="Searching for a video chat partner"><div className="tv-static" /><div className="tv-scanlines" /><div className="tv-no-signal"><Video size={25} /><strong>{signalLoss ? "SIGNAL LOST" : "OPEN CHAT"}</strong><span>{signalLoss ? "Finding a new connection" : "Waiting for a video match"}</span></div><span className="tv-live-tag"><i /> PRIVATE</span></div>
+          <div className="video-search-copy"><span className="video-search-eyebrow"><i /> VIDEO MODE</span><h1>{signalLoss ? "Cable unplugged." : "Finding your next hello."}</h1><p>{signalLoss ? "Your last chat ended. We’re tuning in to someone new." : "Your camera turns on automatically after you’re matched. Allow camera and microphone access in your browser if asked."}</p><div className="search-indicator"><span><i /><i /><i /></span> Looking for an available person</div>{isLocalDevelopment() && <p className="local-mode-hint">Open /chat?mode=video in a second browser profile to join locally.</p>}<div className="empty-actions"><button className="button button-quiet" type="button" onClick={() => void leaveQueue()}>Cancel search</button></div></div>
+        </div> : <div className="empty-state">
           <span className="orbit-loader">{phase === "searching" ? <LoaderCircle size={25} className="animate-spin" /> : phase === "setup-error" ? <ShieldAlert size={25} /> : <MessageCircle size={24} />}</span>
           <h1>{phase === "loading" ? "Starting your guest session" : phase === "searching" ? `Finding a ${mode === "video" ? "video" : "text"} chat` : phase === "setup-error" ? "Almost ready" : activeModeForMismatch ? "A different chat is already open" : "Ready for another hello?"}</h1>
           <p>{phase === "loading" ? "Getting a private guest session ready. This usually takes a moment." : phase === "searching" ? `We’ll match you with someone who chose ${mode === "video" ? "video chat" : "text chat"}.` : phase === "setup-error" ? "Add your Supabase project URL and public key to the environment, then restart the app." : activeModeForMismatch ? `This guest session is already in an active ${activeModeForMismatch} conversation. Return to it or end it before choosing another chat type.` : "You can start a fresh conversation whenever you’re ready."}</p>

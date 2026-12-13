@@ -1,10 +1,10 @@
 "use client";
 
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
-import { Camera, CameraOff, LoaderCircle, Mic, MicOff, PhoneOff, Video } from "lucide-react";
+import { Camera, CameraOff, LoaderCircle, Maximize2, Mic, MicOff, Minimize2, Video } from "lucide-react";
 import type { IceServerResponse, VideoSignal } from "@/lib/video-signaling";
 
-type VideoStatus = "idle" | "requesting" | "waiting" | "incoming" | "connecting" | "connected" | "declined" | "error";
+type VideoStatus = "idle" | "requesting" | "connecting" | "connected" | "error";
 
 export interface VideoChatHandle {
   receiveSignal: (callId: string, senderIndex: number, signal: unknown) => void;
@@ -26,28 +26,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isVideoSignal(value: unknown): value is VideoSignal {
   if (!isRecord(value) || typeof value.type !== "string") return false;
-  if (["invite", "accept", "decline", "hangup"].includes(value.type)) return true;
+  if (["ready", "hangup"].includes(value.type)) return true;
   if ((value.type === "offer" || value.type === "answer") && isRecord(value.description)) {
-    return (value.description.type === value.type) && typeof value.description.sdp === "string" && value.description.sdp.length <= 12_000;
+    return value.description.type === value.type && typeof value.description.sdp === "string" && value.description.sdp.length <= 12_000;
   }
   if (value.type === "ice-candidate" && isRecord(value.candidate)) {
     return typeof value.candidate.candidate === "string" && value.candidate.candidate.length <= 4_096;
   }
   return false;
-}
-
-function callStatusText(status: VideoStatus, message: string) {
-  if (message) return message;
-  switch (status) {
-    case "requesting": return "Allow camera and microphone access to continue.";
-    case "waiting": return "Your camera is ready. Waiting for them to accept.";
-    case "incoming": return "Someone would like to start a video chat.";
-    case "connecting": return "Connecting your video call…";
-    case "connected": return "Video connected. Your call is not recorded.";
-    case "declined": return "They’re not available for video right now. Text chat is still open.";
-    case "error": return "Video could not start. Check camera permission and your network, then try again.";
-    default: return "Video is off. Choose Start video when you’re ready.";
-  }
 }
 
 function mediaAccessError(reason: unknown) {
@@ -75,13 +61,17 @@ export const VideoChat = forwardRef<VideoChatHandle, VideoChatProps>(function Vi
   const [micEnabled, setMicEnabled] = useState(true);
   const [cameraEnabled, setCameraEnabled] = useState(true);
   const [playbackBlocked, setPlaybackBlocked] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const statusRef = useRef<VideoStatus>("idle");
   const callIdRef = useRef<string | null>(null);
-  const offererIndexRef = useRef<1 | 2 | null>(null);
+  const remoteReadyRef = useRef(false);
+  const localReadyRef = useRef(false);
+  const offerCreatedRef = useRef(false);
   const peerRef = useRef<RTCPeerConnection | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const remoteStreamRef = useRef<MediaStream | null>(null);
   const pendingCandidatesRef = useRef<RTCIceCandidateInit[]>([]);
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
 
@@ -106,7 +96,8 @@ export const VideoChat = forwardRef<VideoChatHandle, VideoChatProps>(function Vi
     remoteStreamRef.current = null;
     pendingCandidatesRef.current = [];
     callIdRef.current = null;
-    offererIndexRef.current = null;
+    localReadyRef.current = false;
+    offerCreatedRef.current = false;
     setLocalStream(null);
     setRemoteStream(null);
     setMicEnabled(true);
@@ -117,7 +108,7 @@ export const VideoChat = forwardRef<VideoChatHandle, VideoChatProps>(function Vi
 
   const send = useCallback(async (signal: VideoSignal) => {
     const callId = callIdRef.current;
-    if (!callId) throw new Error("This video call has ended.");
+    if (!callId) throw new Error("This video session has ended.");
     await sendSignal(callId, signal);
   }, [sendSignal]);
 
@@ -125,6 +116,20 @@ export const VideoChat = forwardRef<VideoChatHandle, VideoChatProps>(function Vi
     const candidates = pendingCandidatesRef.current.splice(0);
     for (const candidate of candidates) await peer.addIceCandidate(candidate);
   }, []);
+
+  const createOfferWhenReady = useCallback(async () => {
+    const peer = peerRef.current;
+    if (participantIndex !== 1 || !peer || !localReadyRef.current || !remoteReadyRef.current || offerCreatedRef.current) return;
+    offerCreatedRef.current = true;
+    try {
+      const offer = await peer.createOffer();
+      await peer.setLocalDescription(offer);
+      if (peer.localDescription) await send({ type: "offer", description: peer.localDescription.toJSON() });
+      setCallStatus("connecting", "Both cameras are ready. Connecting securely…");
+    } catch (reason) {
+      releaseMedia("error", reason instanceof Error ? reason.message : "Could not start the video connection.");
+    }
+  }, [participantIndex, releaseMedia, send, setCallStatus]);
 
   const createPeer = useCallback(async (stream: MediaStream) => {
     const config = await getIceServers();
@@ -142,13 +147,13 @@ export const VideoChat = forwardRef<VideoChatHandle, VideoChatProps>(function Vi
         setRemoteStream(remote);
       }
       if (!event.streams[0] && !remote.getTracks().some((track) => track.id === event.track.id)) remote.addTrack(event.track);
-      setCallStatus("connecting");
+      setCallStatus("connecting", "Your video is ready. Connecting to your match…");
     };
     const updateConnection = () => {
       if (peer.connectionState === "connected" || peer.iceConnectionState === "connected" || peer.iceConnectionState === "completed") {
-        setCallStatus("connected");
+        setCallStatus("connected", "You’re live. This video chat is not recorded.");
       } else if (peer.connectionState === "failed" || peer.iceConnectionState === "failed") {
-        releaseMedia("error", "The video connection failed. Check your network or TURN relay and try again.");
+        releaseMedia("error", "The video connection failed. Check your network or TURN relay, then retry.");
       } else if (peer.connectionState === "disconnected" || peer.iceConnectionState === "disconnected") {
         setCallStatus("connecting", "Video connection interrupted. Trying to reconnect…");
       }
@@ -162,101 +167,62 @@ export const VideoChat = forwardRef<VideoChatHandle, VideoChatProps>(function Vi
     if (!navigator.mediaDevices?.getUserMedia) {
       throw new Error("Camera and microphone access needs a supported browser and a secure (HTTPS) connection.");
     }
-    // Request permission directly from the button action before awaiting network work.
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: { facingMode: "user" } });
     localStreamRef.current = stream;
     setLocalStream(stream);
     await createPeer(stream);
   }, [createPeer]);
 
-  const startVideo = async () => {
-    if (!connected || !partnerOnline || !["idle", "declined", "error"].includes(statusRef.current)) return;
-    callIdRef.current = crypto.randomUUID();
-    offererIndexRef.current = participantIndex;
-    setCallStatus("requesting");
+  const startVideo = useCallback(async () => {
+    if (!connected || !partnerOnline || !["idle", "error"].includes(statusRef.current)) return;
+    releaseMedia("requesting", "Connecting your camera automatically…");
+    callIdRef.current = conversationId;
+    setCallStatus("requesting", "Allow camera and microphone access if your browser asks.");
     try {
       await startMedia();
-      await send({ type: "invite" });
-      setCallStatus("waiting");
+      localReadyRef.current = true;
+      setCallStatus("connecting", "Camera ready. Connecting to your match…");
+      await send({ type: "ready" });
+      await createOfferWhenReady();
     } catch (reason) {
       releaseMedia("error", mediaAccessError(reason));
     }
-  };
-
-  const acceptVideo = async () => {
-    if (statusRef.current !== "incoming" || !callIdRef.current) return;
-    setCallStatus("requesting");
-    try {
-      await startMedia();
-      setCallStatus("connecting");
-      await send({ type: "accept" });
-    } catch (reason) {
-      const detail = mediaAccessError(reason);
-      try { await send({ type: "decline" }); } catch { /* the other browser may have left */ }
-      releaseMedia("error", detail);
-    }
-  };
-
-  const declineVideo = async () => {
-    try { await send({ type: "decline" }); } catch { /* the other browser may have left */ }
-    releaseMedia("idle", "Video invite declined. Text chat is still open.");
-  };
+  }, [connected, partnerOnline, releaseMedia, conversationId, setCallStatus, startMedia, send, createOfferWhenReady]);
 
   const hangup = useCallback((notifyPartner = true) => {
     if (notifyPartner) void send({ type: "hangup" }).catch(() => undefined);
-    releaseMedia("idle", "Video ended. Text chat is still open.");
+    releaseMedia("idle", "Video ended. Your text chat is still open.");
   }, [releaseMedia, send]);
 
   const receiveSignal = useCallback((callId: string, senderIndex: number, signalValue: unknown) => {
     if ((senderIndex !== 1 && senderIndex !== 2) || senderIndex === participantIndex || !isVideoSignal(signalValue)) return;
     const signal = signalValue;
 
-    if (signal.type === "invite") {
-      const current = statusRef.current;
-      if (["idle", "declined", "error"].includes(current)) {
-        callIdRef.current = callId;
-        offererIndexRef.current = senderIndex as 1 | 2;
-        setCallStatus("incoming");
-        return;
-      }
-      if (current === "waiting" && participantIndex === 2) {
-        releaseMedia("incoming");
-        callIdRef.current = callId;
-        offererIndexRef.current = senderIndex as 1 | 2;
-        setCallStatus("incoming");
-        return;
-      }
-      if (current !== "incoming") void sendSignal(callId, { type: "decline" }).catch(() => undefined);
+    if (signal.type === "ready") {
+      if (callId !== conversationId) return;
+      remoteReadyRef.current = true;
+      if (!callIdRef.current) callIdRef.current = conversationId;
+      void createOfferWhenReady();
       return;
     }
-
     if (callIdRef.current !== callId) return;
-    if (signal.type === "decline") {
-      releaseMedia("declined");
-      return;
-    }
     if (signal.type === "hangup") {
-      releaseMedia("idle", "The other person ended the video call. Text chat is still open.");
+      releaseMedia("error", "The other person left video. Skip to connect with someone new.");
       return;
     }
 
     void (async () => {
       const peer = peerRef.current;
-      if (signal.type === "accept") {
-        if (participantIndex !== offererIndexRef.current || !peer || !localStreamRef.current) return;
-        const offer = await peer.createOffer();
-        await peer.setLocalDescription(offer);
-        if (peer.localDescription) await send({ type: "offer", description: peer.localDescription.toJSON() });
-        setCallStatus("connecting");
-      } else if (signal.type === "offer") {
-        if (!peer) throw new Error("Accept the video invitation before connecting.");
+      if (signal.type === "offer") {
+        if (participantIndex !== 2 || !peer) return;
         await peer.setRemoteDescription(signal.description);
         await flushCandidates(peer);
         const answer = await peer.createAnswer();
         await peer.setLocalDescription(answer);
         if (peer.localDescription) await send({ type: "answer", description: peer.localDescription.toJSON() });
+        setCallStatus("connecting", "Video is connecting…");
       } else if (signal.type === "answer") {
-        if (!peer) return;
+        if (participantIndex !== 1 || !peer) return;
         await peer.setRemoteDescription(signal.description);
         await flushCandidates(peer);
       } else if (signal.type === "ice-candidate") {
@@ -264,18 +230,20 @@ export const VideoChat = forwardRef<VideoChatHandle, VideoChatProps>(function Vi
         else await peer.addIceCandidate(signal.candidate);
       }
     })().catch((reason: unknown) => {
-      releaseMedia("error", reason instanceof Error ? reason.message : "Video negotiation failed. Please try again.");
+      releaseMedia("error", reason instanceof Error ? reason.message : "Video negotiation failed. Please retry.");
     });
-  }, [flushCandidates, participantIndex, releaseMedia, send, sendSignal, setCallStatus]);
+  }, [conversationId, createOfferWhenReady, flushCandidates, participantIndex, releaseMedia, send, setCallStatus]);
 
   useImperativeHandle(ref, () => ({ receiveSignal, hangup }), [receiveSignal, hangup]);
 
   useEffect(() => {
-    if (!partnerOnline && statusRef.current !== "idle") {
-      hangup(false);
-      setCallStatus("idle", "The other person disconnected. Video ended.");
-    }
-  }, [hangup, partnerOnline, setCallStatus]);
+    if (!connected || !partnerOnline) return;
+    if (statusRef.current === "idle") void startVideo();
+  }, [connected, partnerOnline, startVideo]);
+
+  useEffect(() => {
+    if (!partnerOnline && statusRef.current !== "idle") releaseMedia("idle", "The other person disconnected. Looking for a new match is up to you.");
+  }, [partnerOnline, releaseMedia]);
 
   useEffect(() => {
     if (localVideoRef.current) localVideoRef.current.srcObject = localStream;
@@ -287,40 +255,69 @@ export const VideoChat = forwardRef<VideoChatHandle, VideoChatProps>(function Vi
     if (!remoteStream) return;
     void video.play().then(() => setPlaybackBlocked(false)).catch(() => setPlaybackBlocked(true));
   }, [remoteStream]);
+  useEffect(() => {
+    const updateFullscreen = () => setIsFullscreen(document.fullscreenElement === stageRef.current);
+    document.addEventListener("fullscreenchange", updateFullscreen);
+    return () => document.removeEventListener("fullscreenchange", updateFullscreen);
+  }, []);
   useEffect(() => () => releaseMedia("idle"), [releaseMedia, conversationId]);
 
-  const inCall = ["waiting", "connecting", "connected"].includes(status);
-  const statusText = callStatusText(status, message);
+  const statusText = message || (status === "connected"
+    ? "You’re live. This video chat is not recorded."
+    : status === "requesting"
+      ? "Allow camera and microphone access if your browser asks."
+      : status === "error"
+        ? "Camera setup needs attention."
+        : status === "connecting"
+          ? "Connecting to your match…"
+          : "Video starts automatically when you’re matched.");
+
+  const toggleFullscreen = async () => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    try {
+      if (document.fullscreenElement === stage) await document.exitFullscreen();
+      else await stage.requestFullscreen();
+    } catch {
+      setMessage("Full-screen view is unavailable in this browser.");
+    }
+  };
 
   return <section className="video-chat" aria-label="One-to-one video chat">
-    <div className={`video-stage ${remoteStream ? "has-remote-video" : ""}`}>
+    <div ref={stageRef} className={`video-stage ${remoteStream ? "has-remote-video" : ""}`}>
       {remoteStream
-        ? <video ref={remoteVideoRef} className="remote-video" autoPlay playsInline aria-label="Other person’s video" />
+        ? <video ref={remoteVideoRef} className="remote-video" autoPlay playsInline aria-label="Your match’s video" />
         : <div className="video-placeholder">
-          {status === "connecting" || status === "requesting" ? <LoaderCircle size={26} className="animate-spin" /> : <Video size={27} />}
-          <span>{status === "incoming" ? "Incoming video invitation" : status === "waiting" ? "Waiting for the other person" : status === "connected" ? "Waiting for their camera" : "Video chat"}</span>
+          {status === "connecting" || status === "requesting" ? <LoaderCircle size={28} className="animate-spin" /> : <Video size={29} />}
+          <strong>{status === "error" ? "Video couldn’t start" : status === "connected" ? "Waiting for their camera" : status === "idle" ? "Waiting for video" : "Connecting video"}</strong>
+          <span>{status === "error" ? message : "Your camera preview stays private to this chat."}</span>
         </div>}
       {remoteStream && playbackBlocked && <button type="button" className="video-play-prompt" onClick={() => {
         const video = remoteVideoRef.current;
         if (video) void video.play().then(() => setPlaybackBlocked(false)).catch(() => setPlaybackBlocked(true));
       }}>Tap to play video and audio</button>}
-      {localStream && <div className="local-video-tile"><video ref={localVideoRef} autoPlay muted playsInline aria-label="Your camera preview" />{!cameraEnabled && <span className="video-tile-off"><CameraOff size={16} /></span>}</div>}
-      <span className={`video-live-indicator ${status === "connected" ? "is-live" : ""}`}>{status === "connected" ? "LIVE" : "PRIVATE"}</span>
+      {localStream && <div className="local-video-tile"><video ref={localVideoRef} autoPlay muted playsInline aria-label="Your camera preview" /><span className="local-video-label">YOU</span>{!cameraEnabled && <span className="video-tile-off"><CameraOff size={16} /> Camera off</span>}</div>}
+      <span className={`video-live-indicator ${status === "connected" ? "is-live" : ""}`}><i />{status === "connected" ? "LIVE" : status === "error" ? "CAMERA ISSUE" : "PRIVATE"}</span>
+      <button type="button" className="video-fullscreen-button" onClick={() => void toggleFullscreen()} aria-label={isFullscreen ? "Exit full screen" : "View video full screen"} title={isFullscreen ? "Exit full screen" : "View video full screen"}>{isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</button>
     </div>
     <div className="video-control-row">
-      <div className="video-call-copy"><strong>{status === "incoming" ? "Video invitation" : "1:1 video"}</strong><span role="status">{statusText}</span></div>
-      {status === "incoming" ? <div className="video-buttons"><button type="button" className="button button-primary" disabled={!connected || !partnerOnline} onClick={() => void acceptVideo()}><Video size={15} /> Accept</button><button type="button" className="button button-quiet" onClick={() => void declineVideo()}>Decline</button></div>
-        : inCall ? <div className="video-buttons"><button type="button" className={`video-control ${micEnabled ? "" : "is-off"}`} aria-label={micEnabled ? "Mute microphone" : "Turn microphone on"} title={micEnabled ? "Mute microphone" : "Turn microphone on"} onClick={() => {
-          const next = !micEnabled;
-          for (const track of localStreamRef.current?.getAudioTracks() ?? []) track.enabled = next;
-          setMicEnabled(next);
-        }}>{micEnabled ? <Mic size={16} /> : <MicOff size={16} />}</button><button type="button" className={`video-control ${cameraEnabled ? "" : "is-off"}`} aria-label={cameraEnabled ? "Turn camera off" : "Turn camera on"} title={cameraEnabled ? "Turn camera off" : "Turn camera on"} onClick={() => {
-          const next = !cameraEnabled;
-          for (const track of localStreamRef.current?.getVideoTracks() ?? []) track.enabled = next;
-          setCameraEnabled(next);
-        }}>{cameraEnabled ? <Camera size={16} /> : <CameraOff size={16} />}</button><button type="button" className="video-hangup" aria-label="End video call" title="End video call" onClick={() => hangup(true)}><PhoneOff size={16} /></button></div>
-        : <button type="button" className="button button-primary video-start" disabled={status === "requesting" || !connected || !partnerOnline} onClick={() => void startVideo()}><Video size={15} /> {status === "requesting" ? "Starting…" : status === "declined" || status === "error" ? "Try video again" : "Start video"}</button>}
+      <div className="video-call-copy"><strong>1:1 video</strong><span role="status">{statusText}</span></div>
+      <div className="video-buttons">
+        {localStream && <>
+          <button type="button" className={`video-control ${micEnabled ? "" : "is-off"}`} aria-label={micEnabled ? "Mute microphone" : "Turn microphone on"} title={micEnabled ? "Mute microphone" : "Turn microphone on"} onClick={() => {
+            const next = !micEnabled;
+            for (const track of localStreamRef.current?.getAudioTracks() ?? []) track.enabled = next;
+            setMicEnabled(next);
+          }}>{micEnabled ? <Mic size={16} /> : <MicOff size={16} />}</button>
+          <button type="button" className={`video-control ${cameraEnabled ? "" : "is-off"}`} aria-label={cameraEnabled ? "Turn camera off" : "Turn camera on"} title={cameraEnabled ? "Turn camera off" : "Turn camera on"} onClick={() => {
+            const next = !cameraEnabled;
+            for (const track of localStreamRef.current?.getVideoTracks() ?? []) track.enabled = next;
+            setCameraEnabled(next);
+          }}>{cameraEnabled ? <Camera size={16} /> : <CameraOff size={16} />}</button>
+        </>}
+        {status === "error" && <button type="button" className="button button-primary video-retry" disabled={!connected || !partnerOnline} onClick={() => void startVideo()}><Video size={15} /> Retry camera</button>}
+      </div>
     </div>
-    <p className="video-privacy-note">Your camera starts only after you choose Start video. Calls are not recorded.</p>
+    <p className="video-privacy-note">Choosing video starts your camera after a match. Your browser may ask permission once; calls are not recorded.</p>
   </section>;
 });

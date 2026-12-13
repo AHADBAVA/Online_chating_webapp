@@ -11,7 +11,7 @@ const candidateSchema = z.object({
   usernameFragment: z.string().max(256).nullable().optional()
 }).strict();
 const signalSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.enum(["invite", "accept", "decline", "hangup"]) }).strict(),
+  z.object({ type: z.enum(["ready", "hangup"]) }).strict(),
   z.object({ type: z.literal("offer"), description: descriptionSchema }).strict().refine((value) => value.description.type === "offer"),
   z.object({ type: z.literal("answer"), description: descriptionSchema }).strict().refine((value) => value.description.type === "answer"),
   z.object({ type: z.literal("ice-candidate"), candidate: candidateSchema }).strict()

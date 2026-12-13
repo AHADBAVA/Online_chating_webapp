@@ -1,7 +1,5 @@
 export type VideoSignal =
-  | { type: "invite" }
-  | { type: "accept" }
-  | { type: "decline" }
+  | { type: "ready" }
   | { type: "hangup" }
   | { type: "offer"; description: RTCSessionDescriptionInit }
   | { type: "answer"; description: RTCSessionDescriptionInit }

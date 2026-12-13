@@ -29,7 +29,7 @@ export default function HomePage() {
       <div className="section-heading"><div className="eyebrow">Easy as hello</div><h2>A conversation, without the ceremony.</h2><p>No profile to perfect and no one to impress. Just a simple way to meet someone new.</p></div>
       <div className="steps">
         <article className="step-card"><span className="step-number">01 / CHOOSE</span><h3>Pick text or video</h3><p>Choose a chat style and we’ll match you with someone who chose the same one.</p></article>
-        <article className="step-card"><span className="step-number">02 / SAY HELLO</span><h3>Talk one-to-one</h3><p>Send messages in either mode. In video chat, both people accept before cameras turn on.</p></article>
+        <article className="step-card"><span className="step-number">02 / SAY HELLO</span><h3>Talk one-to-one</h3><p>Send messages in either mode. In video chat, your camera connects automatically after a match and browser permission.</p></article>
         <article className="step-card"><span className="step-number">03 / YOUR CALL</span><h3>Stay or move on</h3><p>Skip to another person or end the conversation whenever you like.</p></article>
       </div>
     </section>
