@@ -34,6 +34,6 @@ export default function HomePage() {
       </div>
     </section>
     <section className="container safety-band" id="safety"><div className="safety-copy"><span className="safety-icon"><ShieldCheck size={21} /></span><span><strong>Good conversations need good boundaries.</strong><span>Leave, report, or block someone at any time. Be kind and keep personal details private.</span></span></div><Link className="safety-link" href="/guidelines">Community guidelines <ArrowUpRight size={14} /></Link></section>
-    <footer className="container footer"><Link href="/" aria-label="Open Chat home"><Brand /></Link><span>Make room for a new hello.</span><nav className="footer-links" aria-label="Legal links"><Link href="/terms">Terms</Link><Link href="/privacy">Privacy</Link><Link href="/guidelines">Community Guidelines</Link></nav></footer>
+    <footer className="container footer"><Link href="/" aria-label="Open Chat home"><Brand /></Link><span>Make room for a new hello.</span><nav className="footer-links" aria-label="Legal and developer links"><Link href="/terms">Terms</Link><Link href="/privacy">Privacy</Link><Link href="/guidelines">Community Guidelines</Link><Link href="/developer">Developer</Link></nav></footer>
   </main>;
 }
