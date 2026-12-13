@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent, type MouseEvent } from "react";
+import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowRight, Ban, Flag, LoaderCircle, MessageCircle, Send, ShieldAlert, UserRound, Video, X } from "lucide-react";
 import { createClient, type RealtimeChannel, type RealtimeChannelOptions, type SupabaseClient } from "@supabase/supabase-js";
 import { Brand } from "@/components/brand";
@@ -45,6 +46,7 @@ function sendTypingEvent(channel: RealtimeChannel, senderIndex: number, isTyping
 }
 
 export function ChatApp({ mode }: { mode: ChatMode }) {
+  const router = useRouter();
   const [session, setSession] = useState<GuestSession | null>(null);
   const [phase, setPhase] = useState<"loading" | "searching" | "chatting" | "ended" | "setup-error">("loading");
   const [conversation, setConversation] = useState<ConversationSnapshot | null>(null);
@@ -69,6 +71,8 @@ export function ChatApp({ mode }: { mode: ChatMode }) {
   const busyRef = useRef(false);
   const openingConversationRef = useRef<string | null>(null);
   const cancelSearchRef = useRef(false);
+  const leavingSearchRef = useRef(false);
+  const accessTokenRef = useRef<string | null>(null);
   const authSubscriptionRef = useRef<{ unsubscribe: () => void } | null>(null);
   const localSessionPromiseRef = useRef<Promise<{ access_token: string; user_id: string }> | null>(null);
   const sendTimesRef = useRef<number[]>([]);
@@ -87,6 +91,16 @@ export function ChatApp({ mode }: { mode: ChatMode }) {
     if (!response.ok) throw new Error(typeof payload.error === "string" ? payload.error : "The request could not be completed.");
     return payload;
   }, [session]);
+
+  useEffect(() => {
+    accessTokenRef.current = session?.access_token ?? null;
+  }, [session?.access_token]);
+
+  const endAbandonedConversation = useCallback(async (id: string) => {
+    try {
+      await authenticatedFetch(`/api/conversations/${id}/end`, { method: "POST", body: JSON.stringify({ reason: "ended" }) });
+    } catch { /* a match may have already ended or the session may have expired */ }
+  }, [authenticatedFetch]);
 
   const getIceServers = useCallback(async () => {
     if (!conversation) throw new Error("Join a conversation before starting video.");
@@ -125,8 +139,11 @@ export function ChatApp({ mode }: { mode: ChatMode }) {
   }, []);
 
   const connectConversation = useCallback(async (id: string) => {
-    if (cancelSearchRef.current) return;
     if (openingConversationRef.current === id) return;
+    if (cancelSearchRef.current) {
+      await endAbandonedConversation(id);
+      return;
+    }
     openingConversationRef.current = id;
     shouldAutoScrollRef.current = true;
     setConnection("connecting");
@@ -134,7 +151,11 @@ export function ChatApp({ mode }: { mode: ChatMode }) {
     let payload: ConversationSnapshot;
     try { payload = await authenticatedFetch(`/api/conversations/${id}`) as ConversationSnapshot; }
     catch (error) { openingConversationRef.current = null; throw error; }
-    if (cancelSearchRef.current) { openingConversationRef.current = null; return; }
+    if (cancelSearchRef.current) {
+      openingConversationRef.current = null;
+      await endAbandonedConversation(id);
+      return;
+    }
     if (payload.chatMode !== mode) {
       openingConversationRef.current = null;
       setActiveModeForMismatch(payload.chatMode);
@@ -144,6 +165,7 @@ export function ChatApp({ mode }: { mode: ChatMode }) {
     }
     setSignalLoss(false);
     setConversation(payload); setMessages(payload.messages ?? []); setPartnerOnline(payload.partnerOnline); setPartnerTyping(false);
+    cancelSearchRef.current = true;
     setPhase(payload.status === "active" ? "chatting" : "ended");
     if (payload.status !== "active") return;
     const supabase = supabaseRef.current;
@@ -188,7 +210,7 @@ export function ChatApp({ mode }: { mode: ChatMode }) {
         else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") setConnection("reconnecting");
       });
     channelRef.current = channel;
-  }, [authenticatedFetch, disconnectChannel, mode]);
+  }, [authenticatedFetch, disconnectChannel, endAbandonedConversation, mode]);
 
   const beginSearching = useCallback((showSignalLoss = false) => {
     cancelSearchRef.current = false;
@@ -273,11 +295,14 @@ export function ChatApp({ mode }: { mode: ChatMode }) {
     if (!session || phase !== "searching") return;
     let stopped = false;
     const poll = async () => {
-      if (stopped || busyRef.current) return;
+      if (stopped || cancelSearchRef.current || busyRef.current) return;
       busyRef.current = true;
       try {
         const result = await authenticatedFetch("/api/matchmaking", { method: "POST", body: JSON.stringify({ mode }) }) as MatchmakingResult;
-        if (stopped) return;
+        if (stopped || cancelSearchRef.current) {
+          if (result.state === "matched" && result.conversationId) await endAbandonedConversation(result.conversationId);
+          return;
+        }
         if (result.state === "mode_mismatch") {
           setActiveModeForMismatch(result.activeMode ?? "text");
           setError(`This guest session already has an active ${result.activeMode ?? "text"} chat. Return to it before starting a ${mode} chat.`);
@@ -292,7 +317,28 @@ export function ChatApp({ mode }: { mode: ChatMode }) {
     };
     void poll(); const timer = window.setInterval(() => void poll(), isLocalDevelopment() ? 1500 : 8000);
     return () => { stopped = true; window.clearInterval(timer); };
-  }, [session, phase, authenticatedFetch, connectConversation, mode]);
+  }, [session, phase, authenticatedFetch, connectConversation, endAbandonedConversation, mode]);
+
+  useEffect(() => {
+    if (phase !== "searching") return;
+    const cancelQueue = () => {
+      if (cancelSearchRef.current) return;
+      cancelSearchRef.current = true;
+      const token = accessTokenRef.current;
+      if (!token) return;
+      void fetch("/api/matchmaking", {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
+        keepalive: true
+      }).catch(() => undefined);
+    };
+    window.addEventListener("beforeunload", cancelQueue);
+    return () => {
+      window.removeEventListener("beforeunload", cancelQueue);
+      cancelQueue();
+    };
+  }, [phase]);
 
   useEffect(() => {
     if (!session || phase !== "chatting" || !conversation?.id || supabaseRef.current) return;
@@ -488,6 +534,20 @@ export function ChatApp({ mode }: { mode: ChatMode }) {
     setPhase("ended");
     while (busyRef.current) await new Promise((resolve) => window.setTimeout(resolve, 50));
     try { await authenticatedFetch("/api/matchmaking", { method: "DELETE" }); } catch { /* queue expires automatically */ }
+    const openingConversationId = openingConversationRef.current;
+    if (openingConversationId) {
+      await endAbandonedConversation(openingConversationId);
+      openingConversationRef.current = null;
+    }
+  };
+
+  const navigateHome = async (event: MouseEvent<HTMLAnchorElement>) => {
+    if (phase !== "searching") return;
+    event.preventDefault();
+    if (leavingSearchRef.current) return;
+    leavingSearchRef.current = true;
+    await leaveQueue();
+    router.push("/");
   };
 
   const showChat = phase === "chatting" && conversation;
@@ -507,7 +567,7 @@ export function ChatApp({ mode }: { mode: ChatMode }) {
   }, [signalLoss]);
 
   return <main className={`chat-page ${mode === "video" ? "video-mode-page" : ""}`}>
-    <header className="chat-topbar"><div className="chat-topbar-left"><Link className="back-link" href="/" aria-label="Back to home"><ArrowLeft size={17} /></Link><Link href="/"><Brand /></Link></div><div className="chat-topbar-right"><OnlineUsersCounter /><span className="privacy-note"><ShieldAlert size={14} /> Stay kind. Keep details private.</span></div></header>
+    <header className="chat-topbar"><div className="chat-topbar-left"><Link className="back-link" href="/" onClick={navigateHome} aria-label="Back to home"><ArrowLeft size={17} /></Link><Link href="/" onClick={navigateHome}><Brand /></Link></div><div className="chat-topbar-right"><OnlineUsersCounter /><span className="privacy-note"><ShieldAlert size={14} /> Stay kind. Keep details private.</span></div></header>
     <div className="chat-content">
       {error && <div className="error-banner" role="status">{error}</div>}
       <section className="chat-frame" aria-label={mode === "video" ? "Video chat" : "Text chat"}>
