@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEv
 import { ArrowLeft, ArrowRight, Ban, Flag, LoaderCircle, MessageCircle, Send, ShieldAlert, UserRound, X } from "lucide-react";
 import { createClient, type RealtimeChannel, type RealtimeChannelOptions, type SupabaseClient } from "@supabase/supabase-js";
 import { Brand } from "@/components/brand";
+import { OnlineUsersCounter } from "@/components/online-users";
 import type { ChatMessage, ConversationSnapshot, MatchmakingResult, SafetyAction } from "@/lib/types";
 
 const MAX_MESSAGE_LENGTH = 1000;
@@ -423,7 +424,7 @@ export function ChatApp() {
 
   const showChat = phase === "chatting" && conversation;
   return <main className="chat-page">
-    <header className="chat-topbar"><div className="chat-topbar-left"><Link className="back-link" href="/" aria-label="Back to home"><ArrowLeft size={17} /></Link><Link href="/"><Brand /></Link></div><div className="chat-topbar-right"><span className="privacy-note"><ShieldAlert size={14} /> Stay kind. Keep details private.</span></div></header>
+    <header className="chat-topbar"><div className="chat-topbar-left"><Link className="back-link" href="/" aria-label="Back to home"><ArrowLeft size={17} /></Link><Link href="/"><Brand /></Link></div><div className="chat-topbar-right"><OnlineUsersCounter /><span className="privacy-note"><ShieldAlert size={14} /> Stay kind. Keep details private.</span></div></header>
     <div className="chat-content">
       {error && <div className="error-banner" role="status">{error}</div>}
       <section className="chat-frame" aria-label="Chat">

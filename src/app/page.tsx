@@ -1,12 +1,13 @@
 import Link from "next/link";
 import { ArrowRight, ArrowUpRight, LockKeyhole, MessageCircle, ShieldCheck, Sparkles } from "lucide-react";
 import { Brand } from "@/components/brand";
+import { OnlineUsersCounter } from "@/components/online-users";
 
 export default function HomePage() {
   return <main className="site-shell">
     <header className="container topbar">
       <Link href="/" aria-label="Open Chat home"><Brand /></Link>
-      <nav className="nav-links" aria-label="Main navigation"><a href="#how-it-works">How it works</a><a href="#safety">Your safety</a><Link className="button button-primary" href="/chat">Start chatting <ArrowRight size={15} /></Link></nav>
+      <nav className="nav-links" aria-label="Main navigation"><a href="#how-it-works">How it works</a><a href="#safety">Your safety</a><OnlineUsersCounter /><Link className="button button-primary" href="/chat">Start chatting <ArrowRight size={15} /></Link></nav>
     </header>
     <section className="container hero">
       <div>
