@@ -6,12 +6,15 @@ import { ArrowLeft, ArrowRight, Ban, Flag, LoaderCircle, MessageCircle, Send, Sh
 import { createClient, type RealtimeChannel, type RealtimeChannelOptions, type SupabaseClient } from "@supabase/supabase-js";
 import { Brand } from "@/components/brand";
 import { OnlineUsersCounter } from "@/components/online-users";
+import { VideoChat, type VideoChatHandle } from "@/components/video-chat";
 import type { ChatMessage, ConversationSnapshot, MatchmakingResult, SafetyAction } from "@/lib/types";
+import type { IceServerResponse, VideoSignal } from "@/lib/video-signaling";
 
 const MAX_MESSAGE_LENGTH = 1000;
 type LocalServerEvent =
   | { type: "ready" }
   | { type: "message"; message: ChatMessage }
+  | { type: "signal"; senderIndex: 1 | 2; callId: string; signal: VideoSignal }
   | { type: "presence"; partnerOnline: boolean }
   | { type: "ended"; reason: string };
 type GuestSession = { access_token: string; user: { id: string } };
@@ -57,6 +60,7 @@ export function ChatApp() {
   const [partnerTyping, setPartnerTyping] = useState(false);
   const supabaseRef = useRef<BrowserSupabaseClient | null>(null);
   const channelRef = useRef<RealtimeChannel | null>(null);
+  const videoCallRef = useRef<VideoChatHandle | null>(null);
   const messagesContainerRef = useRef<HTMLDivElement | null>(null);
   const shouldAutoScrollRef = useRef(true);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
@@ -82,7 +86,32 @@ export function ChatApp() {
     return payload;
   }, [session]);
 
+  const getIceServers = useCallback(async () => {
+    if (!conversation) throw new Error("Join a conversation before starting video.");
+    return await authenticatedFetch(`/api/conversations/${conversation.id}/ice-servers`) as IceServerResponse;
+  }, [authenticatedFetch, conversation]);
+
+  const sendVideoSignal = useCallback(async (callId: string, signal: VideoSignal) => {
+    if (!conversation) throw new Error("This conversation has ended.");
+    if (supabaseRef.current) {
+      const channel = channelRef.current;
+      if (!channel || connection !== "connected") throw new Error("The live chat is reconnecting. Try video again shortly.");
+      const status = await channel.send({ type: "broadcast", event: "video-signal", payload: {
+        call_id: callId,
+        sender_index: conversation.participantIndex,
+        signal
+      } });
+      if (status !== "ok") throw new Error("The video signal could not be delivered.");
+      return;
+    }
+    await authenticatedFetch(`/api/conversations/${conversation.id}/signals`, {
+      method: "POST",
+      body: JSON.stringify({ callId, signal })
+    });
+  }, [authenticatedFetch, connection, conversation]);
+
   const disconnectChannel = useCallback(async () => {
+    videoCallRef.current?.hangup(true);
     if (ownTypingTimeoutRef.current !== null) window.clearTimeout(ownTypingTimeoutRef.current);
     if (partnerTypingTimeoutRef.current !== null) window.clearTimeout(partnerTypingTimeoutRef.current);
     ownTypingTimeoutRef.current = null;
@@ -129,6 +158,11 @@ export function ChatApp() {
         partnerTypingTimeoutRef.current = typing.is_typing
           ? window.setTimeout(() => { setPartnerTyping(false); partnerTypingTimeoutRef.current = null; }, 2600)
           : null;
+      })
+      .on("broadcast", { event: "video-signal" }, (event) => {
+        const signal = event.payload as { sender_index?: number; call_id?: string; signal?: unknown };
+        if (typeof signal.call_id !== "string" || !/^[0-9a-f-]{36}$/i.test(signal.call_id) || typeof signal.sender_index !== "number") return;
+        videoCallRef.current?.receiveSignal(signal.call_id, signal.sender_index, signal.signal);
       })
       .on("postgres_changes", { event: "UPDATE", schema: "public", table: "conversations", filter: `id=eq.${id}` }, (event) => {
         const record = event.new as { status?: string; ended_reason?: string | null };
@@ -275,6 +309,7 @@ export function ChatApp() {
                 setConnection(event.partnerOnline ? "connected" : "connecting");
               }
               if (event.type === "message") setMessages((current) => mergeMessages(current, [event.message]));
+              if (event.type === "signal") videoCallRef.current?.receiveSignal(event.callId, event.senderIndex, event.signal);
               if (event.type === "ended") {
                 setPhase("ended");
                 setPartnerOnline(false);
@@ -404,6 +439,7 @@ export function ChatApp() {
   const endConversation = async (next: boolean) => {
     if (busy) return;
     stopOwnTyping();
+    videoCallRef.current?.hangup(true);
     setBusy(true); setModal(null); setError("");
     try {
       if (conversation) await authenticatedFetch(`/api/conversations/${conversation.id}/end`, { method: "POST", body: JSON.stringify({ reason: next ? "next" : "ended" }) });
@@ -416,6 +452,7 @@ export function ChatApp() {
   const performSafetyAction = async (action: SafetyAction) => {
     if (!conversation || busy) return;
     stopOwnTyping();
+    videoCallRef.current?.hangup(true);
     setBusy(true); setModal(null); setError("");
     try {
       await authenticatedFetch(`/api/conversations/${conversation.id}/safety`, { method: "POST", body: JSON.stringify({ action, reason: action === "report" ? reportReason : undefined }) });
@@ -441,8 +478,18 @@ export function ChatApp() {
         {showChat ? <>
           <div className="chat-frame-head">
             <div className="stranger-label"><span className="stranger-avatar"><UserRound size={19} /></span><span><strong>Someone new</strong><span className="status-line"><i className={`status-light ${partnerOnline ? "" : "offline"}`} />{partnerOnline ? connection === "connected" ? "Connected" : "Reconnecting…" : "Person disconnected"}</span></span></div>
-            <div className="chat-actions"><button className="icon-button" type="button" aria-label="Report this person" title="Report" onClick={() => setModal("report")}><Flag size={15} /></button><button className="icon-button danger" type="button" aria-label="Block this person" title="Block" onClick={() => setModal("block")}><Ban size={15} /></button><button className="button button-secondary" type="button" disabled={busy} onClick={() => void endConversation(true)}><ArrowRight size={14} /> Next</button><button className="icon-button" type="button" aria-label="End conversation" title="End conversation" onClick={() => setModal("end")}><X size={16} /></button></div>
+            <div className="chat-actions"><button className="icon-button" type="button" aria-label="Report this person" title="Report" onClick={() => setModal("report")}><Flag size={15} /></button><button className="icon-button danger" type="button" aria-label="Block this person" title="Block" onClick={() => setModal("block")}><Ban size={15} /></button><button className="button button-secondary" type="button" aria-label="Skip this person" title="Skip to someone new" disabled={busy} onClick={() => void endConversation(true)}><ArrowRight size={14} /> Skip</button><button className="icon-button" type="button" aria-label="End conversation" title="End conversation" onClick={() => setModal("end")}><X size={16} /></button></div>
           </div>
+          <VideoChat
+            key={conversation.id}
+            ref={videoCallRef}
+            conversationId={conversation.id}
+            participantIndex={conversation.participantIndex}
+            connected={connection === "connected"}
+            partnerOnline={partnerOnline}
+            getIceServers={getIceServers}
+            sendSignal={sendVideoSignal}
+          />
           <div className="chat-messages" ref={messagesContainerRef} onScroll={(event) => {
             const element = event.currentTarget;
             shouldAutoScrollRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 90;

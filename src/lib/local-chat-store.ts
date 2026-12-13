@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { ChatMessage } from "@/lib/types";
+import type { VideoSignal } from "@/lib/video-signaling";
 
 type LocalConversation = {
   id: string;
@@ -12,6 +13,7 @@ type LocalConversation = {
 
 export type LocalRealtimeEvent =
   | { type: "message"; message: ChatMessage }
+  | { type: "signal"; senderIndex: 1 | 2; callId: string; signal: VideoSignal }
   | { type: "presence"; partnerOnline: boolean }
   | { type: "ended"; reason: string };
 
@@ -236,6 +238,18 @@ export function subscribeLocalConversation(userId: string, conversationId: strin
     if (!listeners.size) state.listeners.delete(conversationId);
     else publishLocalPresence(conversationId);
   };
+}
+
+export function publishLocalVideoSignal(userId: string, conversationId: string, callId: string, signal: VideoSignal) {
+  const conversation = conversationFor(userId, conversationId);
+  if (conversation.status !== "active") throw new LocalRpcError("CONVERSATION_ENDED");
+  const partnerId = conversation.participants.find((id) => id !== userId)!;
+  if (!publishLocalEvent(conversation.id, {
+    type: "signal",
+    senderIndex: participantIndex(conversation, userId),
+    callId,
+    signal
+  }, partnerId)) throw new LocalRpcError("PARTNER_OFFLINE");
 }
 
 export function createLocalSupabaseClient(userId: string) {
