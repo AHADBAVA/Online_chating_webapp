@@ -37,7 +37,7 @@ create index conversation_participants_heartbeat_idx on public.conversation_part
 
 create table public.active_conversations (
   user_id uuid primary key references auth.users(id) on delete cascade,
-  conversation_id uuid not null unique references public.conversations(id) on delete cascade
+  conversation_id uuid not null references public.conversations(id) on delete cascade
 );
 create index active_conversations_conversation_idx on public.active_conversations(conversation_id);
 
