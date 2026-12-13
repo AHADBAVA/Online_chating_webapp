@@ -50,6 +50,21 @@ function callStatusText(status: VideoStatus, message: string) {
   }
 }
 
+function mediaAccessError(reason: unknown) {
+  if (reason instanceof DOMException) {
+    if (reason.name === "NotAllowedError" || reason.name === "SecurityError") {
+      return "Camera or microphone access is blocked. Allow both for this site in your browser’s site controls, then try again.";
+    }
+    if (reason.name === "NotFoundError" || reason.name === "DevicesNotFoundError") {
+      return "No camera or microphone was found. Connect a device and try again.";
+    }
+    if (reason.name === "NotReadableError" || reason.name === "TrackStartError") {
+      return "Your camera or microphone is being used by another app. Close it there and try again.";
+    }
+  }
+  return reason instanceof Error ? reason.message : "Could not access the camera and microphone.";
+}
+
 export const VideoChat = forwardRef<VideoChatHandle, VideoChatProps>(function VideoChat({
   conversationId, participantIndex, connected, partnerOnline, getIceServers, sendSignal
 }, ref) {
@@ -164,7 +179,7 @@ export const VideoChat = forwardRef<VideoChatHandle, VideoChatProps>(function Vi
       await send({ type: "invite" });
       setCallStatus("waiting");
     } catch (reason) {
-      releaseMedia("error", reason instanceof Error ? reason.message : "Could not access the camera and microphone.");
+      releaseMedia("error", mediaAccessError(reason));
     }
   };
 
@@ -176,7 +191,7 @@ export const VideoChat = forwardRef<VideoChatHandle, VideoChatProps>(function Vi
       setCallStatus("connecting");
       await send({ type: "accept" });
     } catch (reason) {
-      const detail = reason instanceof Error ? reason.message : "Could not access the camera and microphone.";
+      const detail = mediaAccessError(reason);
       try { await send({ type: "decline" }); } catch { /* the other browser may have left */ }
       releaseMedia("error", detail);
     }
